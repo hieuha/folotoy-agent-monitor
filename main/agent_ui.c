@@ -8,6 +8,7 @@
 #include "agent_ui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 
@@ -71,6 +72,13 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t co
     return label;
 }
 
+// Setting a label's text restarts its scrolling animation, and the screen is
+// redrawn every second, so only touch a label whose text really changed.
+static void set_text(lv_obj_t *label, const char *text)
+{
+    if (strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
+}
+
 // A plain, non-scrolling container with no theme decoration.
 static lv_obj_t *make_box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color)
 {
@@ -113,6 +121,8 @@ static void build_sessions(lv_obj_t *screen)
         row->bar = make_box(row->box, 0, 0, 5, ROW_H, COL_IDLE);
         row->name = make_label(row->box, &lv_font_montserrat_14, COL_TEXT, 13, 2, 160);
         row->detail = make_label(row->box, &lv_font_montserrat_12, COL_MUTED, 13, 19, 200);
+        // A detail wider than the row scrolls round so all of it can be read.
+        lv_label_set_long_mode(row->detail, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
         row->elapsed = make_label(row->box, &lv_font_montserrat_12, COL_MUTED, 0, 4, 0);
         lv_obj_align(row->elapsed, LV_ALIGN_TOP_RIGHT, -8, 4);
     }
@@ -212,15 +222,15 @@ static void render_header(const am_model_t *m, am_view_t view, int battery_perce
     uint32_t status_color = COL_MUTED;
     char text[40];
 
-    lv_label_set_text(s_title, TITLES[view]);
+    set_text(s_title, TITLES[view]);
     lv_obj_set_style_text_color(
         s_title, lv_color_hex(view == AM_VIEW_PROMPT ? COL_ATTENTION : COL_TEXT), 0);
 
     if (battery_percent >= 0) {
         snprintf(text, sizeof(text), "%d%%", battery_percent);
-        lv_label_set_text(s_battery, text);
+        set_text(s_battery, text);
     } else {
-        lv_label_set_text(s_battery, "");
+        set_text(s_battery, "");
     }
 
     if (view == AM_VIEW_PROMPT) {
@@ -239,7 +249,7 @@ static void render_header(const am_model_t *m, am_view_t view, int battery_perce
         snprintf(text, sizeof(text), "linked");
         status_color = COL_LINK;
     }
-    lv_label_set_text(s_status, text);
+    set_text(s_status, text);
     lv_obj_set_style_text_color(s_status, lv_color_hex(status_color), 0);
 }
 
@@ -264,16 +274,16 @@ static void render_sessions(const am_model_t *m, uint32_t now_ms)
         lv_obj_set_style_bg_color(row->bar,
                                   lv_color_hex(live ? state_color(s->state) : COL_MUTED), 0);
         lv_obj_set_style_text_color(row->name, lv_color_hex(live ? COL_TEXT : COL_MUTED), 0);
-        lv_label_set_text(row->name, s->name[0] ? s->name : "session");
-        lv_label_set_text(row->detail, s->detail);
+        set_text(row->name, s->name[0] ? s->name : "session");
+        set_text(row->detail, s->detail);
         am_format_elapsed(elapsed, sizeof(elapsed), now_ms - s->since_ms);
-        lv_label_set_text(row->elapsed, elapsed);
+        set_text(row->elapsed, elapsed);
         lv_obj_align(row->elapsed, LV_ALIGN_TOP_RIGHT, -8, 4);
     }
 
     set_visible(s_empty, shown == 0);
     if (shown == 0) {
-        lv_label_set_text(s_empty, live ? "No active agents"
+        set_text(s_empty, live ? "No active agents"
                                         : "Waiting for the relay\non your computer");
     }
 }
@@ -283,9 +293,9 @@ static void render_prompt(const am_model_t *m)
     const am_prompt_t *p = &m->prompts[0];
     const am_session_t *s = &m->sessions[p->slot];
 
-    lv_label_set_text(s_prompt_session, s->used && s->name[0] ? s->name : "agent");
-    lv_label_set_text(s_prompt_tool, p->tool[0] ? p->tool : "Tool");
-    lv_label_set_text(s_prompt_detail, p->detail);
+    set_text(s_prompt_session, s->used && s->name[0] ? s->name : "agent");
+    set_text(s_prompt_tool, p->tool[0] ? p->tool : "Tool");
+    set_text(s_prompt_detail, p->detail);
 }
 
 static void render_menu(const am_model_t *m)
@@ -299,7 +309,7 @@ static void render_menu(const am_model_t *m)
     for (int i = 0; i < AM_MENU_COUNT; i++) {
         bool selected = (int)m->menu_item == i;
 
-        lv_label_set_text(s_menu_rows[i], i == AM_MENU_SOUND
+        set_text(s_menu_rows[i], i == AM_MENU_SOUND
                                               ? (m->sound_on ? "Sound: on" : "Sound: off")
                                               : LABELS[i]);
         lv_obj_set_style_bg_opa(s_menu_rows[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -330,7 +340,7 @@ void agent_ui_render(const am_model_t *model, uint32_t now_ms, int battery_perce
 
         snprintf(text, sizeof(text), "%03u %03u", (unsigned)(model->passkey / 1000U),
                  (unsigned)(model->passkey % 1000U));
-        lv_label_set_text(s_passkey, text);
+        set_text(s_passkey, text);
         break;
     }
     case AM_VIEW_MENU:

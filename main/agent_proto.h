@@ -24,7 +24,7 @@
 #define AM_LINE_MAX 240           // longest accepted line, excluding '\n'
 #define AM_SLOT_COUNT 6           // sessions shown at once
 #define AM_NAME_MAX 20            // session or tool name, including NUL
-#define AM_DETAIL_MAX 48          // session detail, including NUL
+#define AM_DETAIL_MAX 96          // session detail, including NUL; scrolls when wide
 #define AM_PROMPT_ID_MAX 10       // permission request id, including NUL
 #define AM_PROMPT_DETAIL_MAX 184  // permission request detail, including NUL
 #define AM_TX_MAX 24              // longest device -> relay line, including '\n' and NUL
