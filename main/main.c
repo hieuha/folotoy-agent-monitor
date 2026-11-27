@@ -25,7 +25,7 @@
 
 #define EVENT_QUEUE_DEPTH 8
 #define APP_STACK_SIZE 6144
-#define TICK_MS 200
+#define TICK_MS 50               // also the pace of a held key's repeat
 #define CLOCK_REDRAW_MS 1000    // elapsed timers in the session list
 #define BATTERY_SAMPLE_MS 10000
 #define BACKLIGHT_ON 100
@@ -85,6 +85,7 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user)
     case BSP_BTN_CLICK:
     case BSP_BTN_DOUBLE: event.key.press = AM_PRESS_CLICK; break;  // a fast second tap still counts
     case BSP_BTN_LONG: event.key.press = AM_PRESS_LONG; break;
+    case BSP_BTN_RELEASE: event.key.press = AM_PRESS_RELEASE; break;
     default: return;
     }
     (void)xQueueSend(s_events, &event, 0);

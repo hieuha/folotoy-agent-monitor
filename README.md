@@ -43,13 +43,16 @@ The header shows the link state (`no link`, `securing link`, `linked`,
 | Agents | **UP / DOWN** | Move the highlight between sessions |
 | Agents | **OK** | Open the highlighted session |
 | Agents | **hold OK** | Open the menu |
-| Session | **UP / DOWN**, **OK** | Scroll, go back |
+| Session | **UP / DOWN** | Scroll; hold to keep scrolling |
+| Session | **OK** | Go back |
 | Menu | **UP / DOWN**, **OK** | Move, select |
 | Menu → Unpair | **hold OK** | Forget the paired computer |
 
 Allowing takes a deliberate long press, and keys are ignored for the first
 0.7 s after a request appears, so a stray press cannot approve a command. The
-backlight dims after 30 s; the first press only wakes it.
+backlight dims after 30 s (two minutes on a session's page, which is for
+reading); the first press only wakes it. UP and DOWN act as soon as they are
+pressed.
 
 Text is shown with Vietnamese accents; characters outside ASCII and Vietnamese
 (other scripts, emoji) are dropped.

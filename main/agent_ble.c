@@ -175,6 +175,16 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_ENC_CHANGE:
         if (event->enc_change.status == 0 && link_secure(event->enc_change.conn_handle)) {
+            // Ask for a short connection interval (15-30 ms) so a page of
+            // several writes arrives quickly. The computer may decline.
+            struct ble_gap_upd_params fast = {
+                .itvl_min = 12,
+                .itvl_max = 24,
+                .latency = 0,
+                .supervision_timeout = 400,
+            };
+
+            (void)ble_gap_update_params(event->enc_change.conn_handle, &fast);
             emit(AGENT_BLE_SECURE, 0);
         } else {
             // Typically one side has forgotten the bond. Drop the link so the

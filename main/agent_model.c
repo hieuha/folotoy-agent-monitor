@@ -247,24 +247,46 @@ static void prompt_key(am_model_t *m, am_key_t key, am_press_t press, am_effects
     fx->redraw = true;
 }
 
+// UP and DOWN act the moment the key goes down. A click is only reported some
+// 0.3 s after release, which makes moving and scrolling feel sluggish; neither
+// key has a long-press meaning here, so there is nothing to wait for.
+static void navigate(am_model_t *m, am_key_t key, am_effects_t *fx)
+{
+    int step = key == AM_KEY_UP ? -1 : 1;
+
+    switch (am_model_view(m)) {
+    case AM_VIEW_DETAIL:
+        fx->scroll = step;
+        break;
+    case AM_VIEW_SESSIONS: {
+        uint8_t before = m->selected;
+
+        move_selection(m, step);
+        if (m->selected != before) fx->redraw = true;
+        break;
+    }
+    case AM_VIEW_MENU:
+        m->menu_item = (am_menu_item_t)((m->menu_item + AM_MENU_COUNT + step) % AM_MENU_COUNT);
+        fx->redraw = true;
+        break;
+    case AM_VIEW_PROMPT:   // answering stays on the deliberate click
+    case AM_VIEW_PAIRING:
+        break;
+    }
+}
+
 static void detail_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx)
 {
-    if (press != AM_PRESS_CLICK) return;
-    if (key == AM_KEY_OK) {
-        close_detail(m, fx, true);
-    } else {
-        fx->scroll = key == AM_KEY_UP ? -1 : 1;
-    }
+    if (key == AM_KEY_OK && press == AM_PRESS_CLICK) close_detail(m, fx, true);
 }
 
 static void sessions_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx)
 {
-    if (key == AM_KEY_OK && press == AM_PRESS_LONG) {
+    if (key != AM_KEY_OK) return;
+    if (press == AM_PRESS_LONG) {
         m->menu_open = true;
         m->menu_item = AM_MENU_SOUND;
-    } else if (press != AM_PRESS_CLICK) {
-        return;
-    } else if (key == AM_KEY_OK) {
+    } else if (press == AM_PRESS_CLICK) {
         // A page can only come from a relay that is there to send it.
         if (!m->sessions[m->selected].used || m->link != AM_LINK_SECURE || !m->relay_alive) {
             return;
@@ -277,26 +299,20 @@ static void sessions_key(am_model_t *m, am_key_t key, am_press_t press, am_effec
         fx->scroll_reset = true;
         fx->tx_len = am_format_detail_request(fx->tx, sizeof(fx->tx), m->selected);
     } else {
-        uint8_t before = m->selected;
-
-        move_selection(m, key == AM_KEY_UP ? -1 : 1);
-        if (m->selected == before) return;
+        return;
     }
     fx->redraw = true;
 }
 
 static void menu_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx)
 {
-    if (press == AM_PRESS_CLICK && key == AM_KEY_UP) {
-        m->menu_item = (am_menu_item_t)((m->menu_item + AM_MENU_COUNT - 1) % AM_MENU_COUNT);
-    } else if (press == AM_PRESS_CLICK && key == AM_KEY_DOWN) {
-        m->menu_item = (am_menu_item_t)((m->menu_item + 1) % AM_MENU_COUNT);
-    } else if (key == AM_KEY_OK && press == AM_PRESS_CLICK && m->menu_item == AM_MENU_SOUND) {
+    if (key != AM_KEY_OK) return;
+    if (press == AM_PRESS_CLICK && m->menu_item == AM_MENU_SOUND) {
         m->sound_on = !m->sound_on;
         fx->save_settings = true;
-    } else if (key == AM_KEY_OK && press == AM_PRESS_CLICK && m->menu_item == AM_MENU_BACK) {
+    } else if (press == AM_PRESS_CLICK && m->menu_item == AM_MENU_BACK) {
         m->menu_open = false;
-    } else if (key == AM_KEY_OK && press == AM_PRESS_LONG && m->menu_item == AM_MENU_UNPAIR) {
+    } else if (press == AM_PRESS_LONG && m->menu_item == AM_MENU_UNPAIR) {
         // Destructive, so it needs the long press.
         fx->unpair = true;
         m->menu_open = false;
@@ -310,11 +326,23 @@ am_effects_t am_model_on_key(am_model_t *m, am_key_t key, am_press_t press, uint
 {
     am_effects_t fx = { 0 };
 
+    if (press == AM_PRESS_RELEASE) {
+        m->key_held = false;
+        return fx;
+    }
     if (press == AM_PRESS_DOWN) {
         // The click or long press that follows this contact belongs to waking
         // the screen, not to whatever happens to be on it.
         m->swallow_key = m->dimmed;
+        m->key_held = false;
         wake(m, &fx, now_ms);
+        if (!m->swallow_key && key != AM_KEY_OK) {
+            m->key_held = true;
+            m->held_key = key;
+            m->held_since_ms = now_ms;
+            m->repeat_ms = now_ms;
+            navigate(m, key, &fx);
+        }
         return fx;
     }
     if (m->swallow_key || m->dimmed) {
@@ -389,11 +417,24 @@ am_effects_t am_model_on_tick(am_model_t *m, uint32_t now_ms)
         fx.redraw = true;
     }
 
-    // Stay lit while something on screen is waiting for the user.
     am_view_t view = am_model_view(m);
+
+    // A held UP or DOWN keeps a detail page scrolling.
+    if (m->key_held && now_ms - m->held_since_ms > AM_REPEAT_LIMIT_MS) m->key_held = false;
+    if (m->key_held && view == AM_VIEW_DETAIL &&
+        now_ms - m->held_since_ms >= AM_REPEAT_DELAY_MS &&
+        now_ms - m->repeat_ms >= AM_REPEAT_INTERVAL_MS) {
+        m->repeat_ms = now_ms;
+        m->last_activity_ms = now_ms;
+        fx.scroll = m->held_key == AM_KEY_UP ? -1 : 1;
+    }
+
+    // Stay lit while something on screen is waiting for the user.
     if (view == AM_VIEW_PROMPT || view == AM_VIEW_PAIRING) {
         m->last_activity_ms = now_ms;
-    } else if (!m->dimmed && now_ms - m->last_activity_ms > AM_DIM_AFTER_MS) {
+    } else if (!m->dimmed && now_ms - m->last_activity_ms >
+                                 (view == AM_VIEW_DETAIL ? AM_DETAIL_DIM_AFTER_MS
+                                                         : AM_DIM_AFTER_MS)) {
         m->dimmed = true;
         m->menu_open = false;
         close_detail(m, &fx, true);

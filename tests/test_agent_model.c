@@ -16,6 +16,16 @@ static am_effects_t click(am_model_t *m, am_key_t key, uint32_t now)
     return am_model_on_key(m, key, AM_PRESS_CLICK, now);
 }
 
+// The effects of the key going down, which is when UP and DOWN act.
+static am_effects_t tap(am_model_t *m, am_key_t key, uint32_t now)
+{
+    am_effects_t fx = am_model_on_key(m, key, AM_PRESS_DOWN, now);
+
+    am_model_on_key(m, key, AM_PRESS_RELEASE, now + 60);
+    am_model_on_key(m, key, AM_PRESS_CLICK, now + 300);
+    return fx;
+}
+
 static am_effects_t hold(am_model_t *m, am_key_t key, uint32_t now)
 {
     am_model_on_key(m, key, AM_PRESS_DOWN, now);
@@ -309,7 +319,7 @@ static void test_selection(void)
 
     secure_model(&m, 1000);
     // With nothing to select, the keys do nothing.
-    fx = click(&m, AM_KEY_DOWN, 1100);
+    fx = tap(&m, AM_KEY_DOWN, 1100);
     assert(!fx.redraw && m.selected == 0);
 
     line(&m, "S\t1\tW\ta\t", 1200);
@@ -319,7 +329,7 @@ static void test_selection(void)
     assert(m.selected == 1);
 
     // DOWN and UP skip empty slots and wrap around.
-    fx = click(&m, AM_KEY_DOWN, 1500);
+    fx = tap(&m, AM_KEY_DOWN, 1500);
     assert(fx.redraw && m.selected == 3);
     click(&m, AM_KEY_DOWN, 1600);
     assert(m.selected == 4);
@@ -373,20 +383,51 @@ static void test_detail_page(void)
     line(&m, "F\t2", 1620);
     assert(m.detail.count == AM_DETAIL_ITEMS_MAX);
 
-    // UP and DOWN scroll; OK closes and tells the relay.
-    fx = click(&m, AM_KEY_DOWN, 1700);
+    // UP and DOWN scroll as soon as they go down; OK closes and tells the relay.
+    fx = am_model_on_key(&m, AM_KEY_DOWN, AM_PRESS_DOWN, 1700);
     assert(fx.scroll == 1 && fx.tx_len == 0);
-    fx = click(&m, AM_KEY_UP, 1800);
+    am_model_on_key(&m, AM_KEY_DOWN, AM_PRESS_RELEASE, 1760);
+    fx = am_model_on_key(&m, AM_KEY_DOWN, AM_PRESS_CLICK, 1900);
+    assert(fx.scroll == 0);  // the click that follows does not scroll again
+    fx = tap(&m, AM_KEY_UP, 1800);
     assert(fx.scroll == -1);
-    fx = hold(&m, AM_KEY_OK, 1900);
+
+    // A held key repeats after a delay, at a steady pace, until released.
+    fx = am_model_on_key(&m, AM_KEY_DOWN, AM_PRESS_DOWN, 3000);
+    assert(fx.scroll == 1);
+    fx = am_model_on_tick(&m, 3000 + AM_REPEAT_DELAY_MS - 1);
+    assert(fx.scroll == 0);
+    fx = am_model_on_tick(&m, 3000 + AM_REPEAT_DELAY_MS);
+    assert(fx.scroll == 1);
+    fx = am_model_on_tick(&m, 3000 + AM_REPEAT_DELAY_MS + AM_REPEAT_INTERVAL_MS - 1);
+    assert(fx.scroll == 0);
+    fx = am_model_on_tick(&m, 3000 + AM_REPEAT_DELAY_MS + AM_REPEAT_INTERVAL_MS);
+    assert(fx.scroll == 1);
+    am_model_on_key(&m, AM_KEY_DOWN, AM_PRESS_LONG, 3500);
+    am_model_on_key(&m, AM_KEY_DOWN, AM_PRESS_RELEASE, 3600);
+    fx = am_model_on_tick(&m, 4000);
+    assert(fx.scroll == 0 && m.detail_open);
+
+    // A release that never arrives cannot scroll for ever.
+    am_model_on_key(&m, AM_KEY_UP, AM_PRESS_DOWN, 5000);
+    for (uint32_t t = 5000; t < 5000 + AM_REPEAT_LIMIT_MS; t += 5000) line(&m, "H", t);
+    line(&m, "H", 5000 + AM_REPEAT_LIMIT_MS);
+    fx = am_model_on_tick(&m, 5001 + AM_REPEAT_LIMIT_MS);
+    assert(fx.scroll == 0 && !m.key_held);
+    am_model_on_key(&m, AM_KEY_UP, AM_PRESS_RELEASE, 5002 + AM_REPEAT_LIMIT_MS);
+
+    // Holding OK never scrolls.
+    fx = hold(&m, AM_KEY_OK, 21000);
     assert(am_model_view(&m) == AM_VIEW_DETAIL);  // a long press does not open the menu here
-    fx = click(&m, AM_KEY_OK, 2000);
+    fx = am_model_on_tick(&m, 21600);
+    assert(fx.scroll == 0);
+    fx = click(&m, AM_KEY_OK, 22000);
     assert(fx.redraw && strcmp(fx.tx, "Q\t-\n") == 0 && am_model_view(&m) == AM_VIEW_SESSIONS);
 
     // Late items for a page that is no longer open are dropped.
-    line(&m, "B\t2", 2100);
-    line(&m, "T\t2\tN\tlate", 2110);
-    fx = line(&m, "F\t2", 2120);
+    line(&m, "B\t2", 22100);
+    line(&m, "T\t2\tN\tlate", 22110);
+    fx = line(&m, "F\t2", 22120);
     assert(!fx.redraw && !m.detail_open);
 }
 
@@ -432,8 +473,13 @@ static void test_detail_page_closes_itself(void)
     secure_model(&m, 1000);
     line(&m, "S\t0\tW\tproj\t", 1100);
     click(&m, AM_KEY_OK, 1200);
+    // It is for reading, so it outlasts the ordinary dimming delay...
     for (uint32_t t = 5000; t <= 1200 + AM_DIM_AFTER_MS; t += 5000) line(&m, "H", t);
     fx = am_model_on_tick(&m, 1201 + AM_DIM_AFTER_MS);
+    assert(!m.dimmed && m.detail_open);
+    // ...but not for ever.
+    for (uint32_t t = 35000; t <= 1200 + AM_DETAIL_DIM_AFTER_MS; t += 5000) line(&m, "H", t);
+    fx = am_model_on_tick(&m, 1201 + AM_DETAIL_DIM_AFTER_MS);
     assert(m.dimmed && !m.detail_open && strcmp(fx.tx, "Q\t-\n") == 0);
 
     // A page cannot be opened when there is no relay to send it.

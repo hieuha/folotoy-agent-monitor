@@ -18,9 +18,16 @@
 #define AM_RELAY_TIMEOUT_MS 15000U
 // Dim the backlight after this long without a key press or an alert.
 #define AM_DIM_AFTER_MS 30000U
+// A detail page is for reading, so it stays lit (and open) longer.
+#define AM_DETAIL_DIM_AFTER_MS 120000U
 // Ignore keys briefly after a permission request appears, so a press aimed at
 // the previous screen cannot answer it.
 #define AM_PROMPT_GUARD_MS 700U
+// Holding UP or DOWN on a detail page keeps scrolling: after this delay, one
+// step per interval, for at most the limit (in case a release goes missing).
+#define AM_REPEAT_DELAY_MS 350U
+#define AM_REPEAT_INTERVAL_MS 110U
+#define AM_REPEAT_LIMIT_MS 15000U
 
 typedef enum {
     AM_LINK_OFFLINE = 0,  // advertising, nobody connected
@@ -47,9 +54,10 @@ typedef enum {
 typedef enum { AM_KEY_UP = 0, AM_KEY_DOWN, AM_KEY_OK } am_key_t;
 
 typedef enum {
-    AM_PRESS_DOWN = 0,  // contact made; only wakes the screen
-    AM_PRESS_CLICK,
+    AM_PRESS_DOWN = 0,  // contact made: wakes the screen, and moves or scrolls at once
+    AM_PRESS_CLICK,     // a short press, known only some 0.3 s after release
     AM_PRESS_LONG,
+    AM_PRESS_RELEASE,
 } am_press_t;
 
 typedef enum {
@@ -112,6 +120,11 @@ typedef struct {
     bool detail_loaded;     // false until the relay has delivered a page
     am_detail_t detail;     // the page on screen
     am_detail_t incoming;   // the page being received; shown once complete
+
+    bool key_held;          // UP or DOWN is down and may repeat
+    am_key_t held_key;
+    uint32_t held_since_ms;
+    uint32_t repeat_ms;     // when the held key last scrolled
 
     bool dimmed;
     bool swallow_key;  // the press that woke the screen must not also act

@@ -53,6 +53,11 @@ class StdoutLink:
         print(line.replace("\t", " | "), flush=True)
         return True
 
+    async def send_lines(self, lines: list[str]) -> bool:
+        for line in lines:
+            await self.send(line)
+        return True
+
 
 class BleLink:
     """Keeps one encrypted connection to the device and reconnects for ever."""
@@ -122,6 +127,7 @@ class BleLink:
             self._rx = b""
 
     async def _write(self, line: str) -> bool:
+        """Write text ending in a line; it may hold several lines."""
         client = self._client
         if client is None:
             return False
@@ -141,6 +147,14 @@ class BleLink:
 
     async def send(self, line: str) -> bool:
         return self.ready and await self._write(line)
+
+    async def send_lines(self, lines: list[str]) -> bool:
+        """Send several lines packed into as few BLE writes as they fit in.
+
+        Each write costs a round trip, so a page sent line by line arrives
+        visibly later than the same page packed into two or three writes.
+        """
+        return self.ready and bool(lines) and await self._write("\n".join(lines))
 
 
 @dataclass
@@ -182,6 +196,10 @@ class Relay:
         if request:
             self.detail_slot = request[1]
             self.detail_dirty = request[0]
+            # Answer at once rather than on the next flush: the user is
+            # looking at "Loading...".
+            if self.detail_dirty:
+                asyncio.ensure_future(self._send_detail())
             return
         parsed = protocol.parse_decision(line)
         if not parsed:
@@ -191,6 +209,14 @@ class Relay:
         if prompt and not prompt.future.done():
             prompt.future.set_result(parsed[1])
 
+    async def _send_detail(self) -> None:
+        if not self.detail_dirty or not self.link.ready:
+            return
+        self.detail_dirty = False
+        session = self.table.by_slot(self.detail_slot)
+        if session:
+            await self.link.send_lines(session.detail_lines())
+
     async def flush_loop(self) -> None:
         while True:
             await asyncio.sleep(FLUSH_S)
@@ -198,12 +224,7 @@ class Relay:
                 slot = next(iter(self.dirty))
                 if not await self.link.send(self.dirty.pop(slot)):
                     break
-            if self.detail_dirty and self.link.ready:
-                self.detail_dirty = False
-                session = self.table.by_slot(self.detail_slot)
-                for line in session.detail_lines() if session else []:
-                    if not await self.link.send(line):
-                        break
+            await self._send_detail()
 
     async def heartbeat_loop(self) -> None:
         while True:

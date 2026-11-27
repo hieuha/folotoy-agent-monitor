@@ -43,13 +43,15 @@ Phần đầu màn hình hiện trạng thái kết nối (`no link`, `securing 
 | Agents | **UP / DOWN** | Di chuyển vạch chọn giữa các phiên |
 | Agents | **OK** | Mở phiên đang chọn |
 | Agents | **giữ OK** | Mở menu |
-| Session | **UP / DOWN**, **OK** | Cuộn, quay lại |
+| Session | **UP / DOWN** | Cuộn; giữ để cuộn liên tục |
+| Session | **OK** | Quay lại |
 | Menu | **UP / DOWN**, **OK** | Di chuyển, chọn |
 | Menu → Unpair | **giữ OK** | Quên máy tính đã ghép đôi |
 
 Cho phép đòi hỏi một lần giữ nút có chủ đích, và phím bị bỏ qua trong 0,7 giây
 đầu sau khi yêu cầu xuất hiện, nên một lần bấm nhầm không thể duyệt một lệnh.
-Màn hình giảm sáng sau 30 giây; lần bấm đầu tiên chỉ đánh thức.
+Màn hình giảm sáng sau 30 giây (hai phút ở trang của một phiên, vì trang đó để
+đọc); lần bấm đầu tiên chỉ đánh thức. UP và DOWN có tác dụng ngay khi nhấn.
 
 Chữ được hiển thị có dấu tiếng Việt; ký tự ngoài ASCII và tiếng Việt (chữ viết
 khác, emoji) bị loại bỏ.

@@ -27,7 +27,7 @@
 #define ROW_H 36
 #define ROW_PITCH 40
 #define ROWS_Y 62
-#define DETAIL_SCROLL_STEP 90
+#define DETAIL_SCROLL_STEP 42  // two lines of text
 
 typedef struct {
     lv_obj_t *box;
@@ -186,6 +186,16 @@ static void build_detail(lv_obj_t *screen)
     lv_obj_set_style_pad_bottom(s_detail_list, 12, 0);
     lv_obj_set_style_pad_row(s_detail_list, 0, 0);
 
+    // A scrollbar along the right edge, present whenever the page is longer
+    // than the screen, shows how far through it the reader is.
+    lv_obj_set_scrollbar_mode(s_detail_list, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_bg_color(s_detail_list, lv_color_hex(COL_LINK), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(s_detail_list, LV_OPA_70, LV_PART_SCROLLBAR);
+    lv_obj_set_style_width(s_detail_list, 4, LV_PART_SCROLLBAR);
+    lv_obj_set_style_radius(s_detail_list, 2, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(s_detail_list, 6, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_ver(s_detail_list, 2, LV_PART_SCROLLBAR);
+
     for (int i = 0; i < AM_DETAIL_ITEMS_MAX; i++) {
         // Space above a caption separates one section from the one before.
         s_detail_captions[i] =
@@ -286,10 +296,12 @@ void agent_ui_create(const char *device_name)
 
 void agent_ui_scroll(int direction)
 {
-    // Bounded, so stepping past either end simply stops there.
+    // Bounded, so stepping past either end simply stops there. No animation:
+    // LVGL's takes at least 200 ms, which reads as lag on a key press and
+    // cannot keep up with a held key.
     lv_obj_scroll_by_bounded(s_detail_list, 0,
                              direction > 0 ? -DETAIL_SCROLL_STEP : DETAIL_SCROLL_STEP,
-                             LV_ANIM_ON);
+                             LV_ANIM_OFF);
 }
 
 void agent_ui_scroll_top(void)
