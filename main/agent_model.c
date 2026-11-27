@@ -1,0 +1,320 @@
+// main/agent_model.c — agent monitor state machine. See agent_model.h.
+#include "agent_model.h"
+
+#include <stdio.h>
+#include <string.h>
+
+// Louder alerts replace quieter ones raised by the same event.
+static void raise_beep(const am_model_t *m, am_effects_t *fx, am_beep_t beep)
+{
+    if (m->sound_on && beep > fx->beep) fx->beep = beep;
+}
+
+static void wake(am_model_t *m, am_effects_t *fx, uint32_t now_ms)
+{
+    m->last_activity_ms = now_ms;
+    if (m->dimmed) {
+        m->dimmed = false;
+        fx->backlight = true;
+        fx->redraw = true;
+    }
+}
+
+static void clear_prompts(am_model_t *m)
+{
+    m->prompt_count = 0;
+}
+
+static void remove_prompt(am_model_t *m, size_t index, uint32_t now_ms)
+{
+    if (index >= m->prompt_count) return;
+    memmove(&m->prompts[index], &m->prompts[index + 1],
+            (m->prompt_count - index - 1) * sizeof(m->prompts[0]));
+    m->prompt_count--;
+    // Whatever is now at the front has only just appeared to the user.
+    if (index == 0) m->prompt_since_ms = now_ms;
+}
+
+static void send_decision(am_effects_t *fx, const char *id, am_decision_t decision)
+{
+    fx->tx_len = am_format_decision(fx->tx, sizeof(fx->tx), id, decision);
+}
+
+void am_model_init(am_model_t *m, uint32_t now_ms, bool sound_on)
+{
+    memset(m, 0, sizeof(*m));
+    m->sound_on = sound_on;
+    m->last_activity_ms = now_ms;
+}
+
+am_view_t am_model_view(const am_model_t *m)
+{
+    if (m->link == AM_LINK_PAIRING) return AM_VIEW_PAIRING;
+    if (m->prompt_count > 0 && m->link == AM_LINK_SECURE) return AM_VIEW_PROMPT;
+    if (m->menu_open) return AM_VIEW_MENU;
+    return AM_VIEW_SESSIONS;
+}
+
+size_t am_model_session_count(const am_model_t *m)
+{
+    size_t count = 0;
+
+    for (size_t i = 0; i < AM_SLOT_COUNT; i++) {
+        if (m->sessions[i].used) count++;
+    }
+    return count;
+}
+
+static void apply_session(am_model_t *m, const am_msg_t *msg, am_effects_t *fx, uint32_t now_ms)
+{
+    am_session_t *s = &m->sessions[msg->slot];
+
+    if (msg->state == AM_SESSION_ENDED) {
+        s->used = false;
+        // A closed session can no longer use a decision.
+        for (size_t i = m->prompt_count; i-- > 0;) {
+            if (m->prompts[i].slot == msg->slot) remove_prompt(m, i, now_ms);
+        }
+        return;
+    }
+
+    bool was_used = s->used;
+    am_session_state_t previous = s->state;
+
+    if (!was_used || previous != msg->state) s->since_ms = now_ms;
+    s->used = true;
+    s->state = msg->state;
+    memcpy(s->name, msg->name, sizeof(s->name));
+    memcpy(s->detail, msg->detail, sizeof(s->detail));
+
+    if (was_used && previous == msg->state) return;
+    if (msg->state == AM_SESSION_ATTENTION) {
+        // A pending permission request already made its own, louder alert.
+        if (m->prompt_count == 0) raise_beep(m, fx, AM_BEEP_ATTENTION);
+        wake(m, fx, now_ms);
+    } else if (msg->state == AM_SESSION_IDLE && was_used && previous == AM_SESSION_WORKING) {
+        raise_beep(m, fx, AM_BEEP_DONE);
+        wake(m, fx, now_ms);
+    }
+}
+
+static void apply_prompt(am_model_t *m, const am_msg_t *msg, am_effects_t *fx, uint32_t now_ms)
+{
+    for (size_t i = 0; i < m->prompt_count; i++) {
+        if (strcmp(m->prompts[i].id, msg->id) == 0) return;  // relay resent it
+    }
+    if (m->prompt_count == AM_PROMPT_QUEUE_MAX) {
+        // No room: hand it straight back so the computer asks instead.
+        send_decision(fx, msg->id, AM_DECISION_SKIP);
+        return;
+    }
+
+    am_prompt_t *p = &m->prompts[m->prompt_count];
+    p->slot = msg->slot;
+    memcpy(p->id, msg->id, sizeof(p->id));
+    memcpy(p->tool, msg->name, sizeof(p->tool));
+    memcpy(p->detail, msg->detail, sizeof(p->detail));
+    if (m->prompt_count == 0) m->prompt_since_ms = now_ms;
+    m->prompt_count++;
+
+    m->menu_open = false;
+    raise_beep(m, fx, AM_BEEP_PROMPT);
+    wake(m, fx, now_ms);
+}
+
+am_effects_t am_model_on_line(am_model_t *m, const char *line, size_t len, uint32_t now_ms)
+{
+    am_effects_t fx = { 0 };
+    am_msg_t msg;
+
+    // Session data must never be accepted from an unauthenticated peer.
+    if (m->link != AM_LINK_SECURE) return fx;
+
+    // Any traffic proves the relay is alive, even a line we cannot parse.
+    m->last_rx_ms = now_ms;
+    if (!m->relay_alive) {
+        m->relay_alive = true;
+        fx.redraw = true;
+    }
+    if (!am_parse_line(line, len, &msg)) return fx;
+
+    switch (msg.type) {
+    case AM_MSG_HEARTBEAT:
+        return fx;
+    case AM_MSG_RESET:
+        memset(m->sessions, 0, sizeof(m->sessions));
+        clear_prompts(m);
+        break;
+    case AM_MSG_SESSION:
+        apply_session(m, &msg, &fx, now_ms);
+        break;
+    case AM_MSG_PROMPT:
+        apply_prompt(m, &msg, &fx, now_ms);
+        break;
+    case AM_MSG_CANCEL:
+        for (size_t i = 0; i < m->prompt_count; i++) {
+            if (strcmp(m->prompts[i].id, msg.id) == 0) {
+                remove_prompt(m, i, now_ms);
+                break;
+            }
+        }
+        break;
+    case AM_MSG_INVALID:
+        return fx;
+    }
+    fx.redraw = true;
+    return fx;
+}
+
+static void prompt_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx,
+                       uint32_t now_ms)
+{
+    am_decision_t decision;
+
+    if (now_ms - m->prompt_since_ms < AM_PROMPT_GUARD_MS) return;
+
+    // Allowing takes a deliberate long press; the harmless answers take a click.
+    if (key == AM_KEY_OK && press == AM_PRESS_LONG) {
+        decision = AM_DECISION_ALLOW;
+    } else if (key == AM_KEY_DOWN && press == AM_PRESS_CLICK) {
+        decision = AM_DECISION_DENY;
+    } else if (key == AM_KEY_UP && press == AM_PRESS_CLICK) {
+        decision = AM_DECISION_SKIP;
+    } else {
+        return;
+    }
+    send_decision(fx, m->prompts[0].id, decision);
+    remove_prompt(m, 0, now_ms);
+    fx->redraw = true;
+}
+
+static void menu_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx)
+{
+    if (press == AM_PRESS_CLICK && key == AM_KEY_UP) {
+        m->menu_item = (am_menu_item_t)((m->menu_item + AM_MENU_COUNT - 1) % AM_MENU_COUNT);
+    } else if (press == AM_PRESS_CLICK && key == AM_KEY_DOWN) {
+        m->menu_item = (am_menu_item_t)((m->menu_item + 1) % AM_MENU_COUNT);
+    } else if (key == AM_KEY_OK && press == AM_PRESS_CLICK && m->menu_item == AM_MENU_SOUND) {
+        m->sound_on = !m->sound_on;
+        fx->save_settings = true;
+    } else if (key == AM_KEY_OK && press == AM_PRESS_CLICK && m->menu_item == AM_MENU_BACK) {
+        m->menu_open = false;
+    } else if (key == AM_KEY_OK && press == AM_PRESS_LONG && m->menu_item == AM_MENU_UNPAIR) {
+        // Destructive, so it needs the long press.
+        fx->unpair = true;
+        m->menu_open = false;
+    } else {
+        return;
+    }
+    fx->redraw = true;
+}
+
+am_effects_t am_model_on_key(am_model_t *m, am_key_t key, am_press_t press, uint32_t now_ms)
+{
+    am_effects_t fx = { 0 };
+
+    if (press == AM_PRESS_DOWN) {
+        // The click or long press that follows this contact belongs to waking
+        // the screen, not to whatever happens to be on it.
+        m->swallow_key = m->dimmed;
+        wake(m, &fx, now_ms);
+        return fx;
+    }
+    if (m->swallow_key || m->dimmed) {
+        m->swallow_key = false;
+        wake(m, &fx, now_ms);
+        return fx;
+    }
+    m->last_activity_ms = now_ms;
+
+    switch (am_model_view(m)) {
+    case AM_VIEW_PROMPT:
+        prompt_key(m, key, press, &fx, now_ms);
+        break;
+    case AM_VIEW_MENU:
+        menu_key(m, key, press, &fx);
+        break;
+    case AM_VIEW_SESSIONS:
+        if (key == AM_KEY_OK && press == AM_PRESS_LONG) {
+            m->menu_open = true;
+            m->menu_item = AM_MENU_SOUND;
+            fx.redraw = true;
+        }
+        break;
+    case AM_VIEW_PAIRING:
+        break;
+    }
+    return fx;
+}
+
+am_effects_t am_model_on_link(am_model_t *m, am_link_event_t ev, uint32_t passkey,
+                              uint32_t now_ms)
+{
+    am_effects_t fx = { .redraw = true };
+
+    switch (ev) {
+    case AM_LINK_EV_CONNECTED:
+        m->link = AM_LINK_CONNECTING;
+        break;
+    case AM_LINK_EV_PASSKEY:
+        m->link = AM_LINK_PAIRING;
+        m->passkey = passkey;
+        m->menu_open = false;
+        wake(m, &fx, now_ms);
+        break;
+    case AM_LINK_EV_SECURE:
+        m->link = AM_LINK_SECURE;
+        m->passkey = 0;
+        m->relay_alive = false;  // until the relay actually speaks
+        m->last_rx_ms = now_ms;
+        wake(m, &fx, now_ms);
+        break;
+    case AM_LINK_EV_DISCONNECTED:
+        m->link = AM_LINK_OFFLINE;
+        m->passkey = 0;
+        m->relay_alive = false;
+        // Nothing can deliver a decision now; the computer asks instead.
+        clear_prompts(m);
+        break;
+    }
+    return fx;
+}
+
+am_effects_t am_model_on_tick(am_model_t *m, uint32_t now_ms)
+{
+    am_effects_t fx = { 0 };
+
+    if (m->link == AM_LINK_SECURE && m->relay_alive &&
+        now_ms - m->last_rx_ms > AM_RELAY_TIMEOUT_MS) {
+        m->relay_alive = false;
+        clear_prompts(m);
+        fx.redraw = true;
+    }
+
+    // Stay lit while something on screen is waiting for the user.
+    am_view_t view = am_model_view(m);
+    if (view == AM_VIEW_PROMPT || view == AM_VIEW_PAIRING) {
+        m->last_activity_ms = now_ms;
+    } else if (!m->dimmed && now_ms - m->last_activity_ms > AM_DIM_AFTER_MS) {
+        m->dimmed = true;
+        m->menu_open = false;
+        fx.backlight = true;
+        fx.redraw = true;
+    }
+    return fx;
+}
+
+void am_format_elapsed(char *out, size_t cap, uint32_t elapsed_ms)
+{
+    uint32_t seconds = elapsed_ms / 1000U;
+
+    if (seconds < 60U) {
+        snprintf(out, cap, "%us", (unsigned)seconds);
+    } else if (seconds < 3600U) {
+        snprintf(out, cap, "%um", (unsigned)(seconds / 60U));
+    } else if (seconds < 86400U) {
+        snprintf(out, cap, "%uh", (unsigned)(seconds / 3600U));
+    } else {
+        snprintf(out, cap, "%ud", (unsigned)(seconds / 86400U));
+    }
+}
