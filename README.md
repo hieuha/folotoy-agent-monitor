@@ -1,3 +1,5 @@
+**English** · [Tiếng Việt](README.vi.md)
+
 # FoloToy Agent Monitor
 
 A wearable status pager for coding agents, built on the
@@ -22,8 +24,8 @@ does without this project.
 
 | Screen | Content |
 | --- | --- |
-| **Agents** | Up to six sessions. Colour bar: amber = working, red = waiting for you, green = idle. Each row shows the project folder, the current activity, and the time in that state. |
-| **Permission** | Appears on its own when an agent asks to run a tool: project, tool name, and the command or file involved. |
+| **Agents** | Up to six sessions. Colour bar: amber = working, red = waiting for you, green = idle. Each row shows the project folder, the current activity, and the time in that state. An activity line too long for its row scrolls so all of it can be read. |
+| **Permission** | Appears on its own when an agent asks to run a tool: project, tool name, and the command or file involved. Questions with options (`AskUserQuestion`) and plan reviews are not offered here: the session turns red and you answer on the computer. |
 | **Pairing** | The six-digit passkey to type on the computer the first time. |
 | **Menu** | Sound on/off, unpair. |
 
@@ -79,7 +81,10 @@ connections are automatic.
 
 Options: `--timeout <seconds>` sets how long a permission request waits on the
 device before the computer asks (default 45); `--no-ble` prints the device
-traffic instead of using Bluetooth, for trying the hooks without a device.
+traffic instead of using Bluetooth, for trying the hooks without a device. The
+relay does not start by itself after a reboot. See the
+[relay guide](docs/agent-monitor/relay-guide.md) for all options and
+troubleshooting.
 
 ### 3. Install the hooks
 
@@ -112,6 +117,8 @@ and changes nothing.
   is not with you, and keep high-risk sessions on the terminal prompt.
   Application-level authentication of decisions is the planned fix.
 
+The full threat model is in [Security](docs/agent-monitor/security.md).
+
 ## Wire protocol
 
 One line of printable ASCII per message, fields separated by tabs, at most 240
@@ -129,7 +136,8 @@ bytes. Defined in [`main/agent_proto.h`](main/agent_proto.h) and mirrored in
 
 GATT service `a4e10001-6b1f-4c5e-9d2a-7f3c5e8b9a01`, write characteristic
 `…0002…` (relay → device), notify characteristic `…0003…` (device → relay).
-The device advertises as `AgentMon-XXXX`.
+The device advertises as `AgentMon-XXXX`. Field limits, sequences, and the
+hook-to-relay socket format are in [Protocol](docs/agent-monitor/protocol.md).
 
 ## Code map
 
@@ -158,4 +166,17 @@ remain in the tree for reference but are not part of this firmware.
 ./tools/validate.sh --firmware   # ESP-IDF build and merged-image verification
 ```
 
-Development guidance for this repository is in [`AGENTS.md`](AGENTS.md).
+## Documentation
+
+| Document | Content |
+| --- | --- |
+| [Overview and verification status](docs/agent-monitor/README.md) | What has been verified on hardware and what has not |
+| [Architecture](docs/agent-monitor/architecture.md) | Parts, data flow, tasks, model rules |
+| [Protocol](docs/agent-monitor/protocol.md) | BLE lines, socket format, hook event mapping |
+| [Relay guide](docs/agent-monitor/relay-guide.md) | Install, run, hooks, troubleshooting |
+| [Security](docs/agent-monitor/security.md) | Threat model and known limitations |
+
+These pages are in English and Vietnamese. The board, BSP, and build
+documentation under `docs/` comes from the upstream
+[FoloToy AI Passport](https://github.com/FoloToy/ai-passport) project;
+development guidance for this repository is in [`AGENTS.md`](AGENTS.md).

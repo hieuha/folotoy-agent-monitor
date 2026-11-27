@@ -225,6 +225,31 @@ class RootMarkdownLanguageTest(unittest.TestCase):
         ]
         self.assertEqual(self.language_errors(files), [])
 
+    def test_registered_tree_pairs_with_its_own_language(self) -> None:
+        with patch.object(CHECKS, "DOC_PEER_LANGUAGES", (("docs/app", "vi"),)):
+            lone = self.document("docs/app/guide.md", "# Guide\n")
+            errors = self.language_errors([lone])
+            self.assertEqual(errors, ["docs/app/guide.md: missing Vietnamese peer guide.vi.md"])
+
+            files = [
+                self.document("docs/app/guide.md", '<a href="guide.vi.md">Tiếng Việt</a>\n# Guide\n'),
+                self.document("docs/app/guide.vi.md", '<a href="guide.md">English</a>\n# Hướng dẫn\n'),
+            ]
+            self.assertEqual(self.language_errors(files), [])
+
+            # The translation still needs its English default and a link back.
+            orphan = self.document("docs/app/only.vi.md", "# Chỉ có bản dịch\n")
+            self.assertEqual(
+                self.language_errors([orphan]), ["docs/app/only.vi.md: missing English default only.md"]
+            )
+
+            # Trees that are not registered keep the Simplified Chinese rule.
+            other = self.document("docs/other/guide.md", "# Guide\n")
+            self.assertEqual(
+                self.language_errors([other]),
+                ["docs/other/guide.md: missing Simplified Chinese peer guide.zh_CN.md"],
+            )
+
     def test_root_multilingual_links_must_be_reciprocal(self) -> None:
         chinese = self.document("README.md", '<a href="README.en_US.md">English</a>\n')
         english = self.document("README.en_US.md", '<a href="README.md">简体中文</a>\n')

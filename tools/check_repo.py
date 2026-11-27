@@ -35,6 +35,22 @@ ROOT_README_RE = re.compile(r"README(?:\.[A-Za-z0-9_-]+)?\.md\Z")
 # Register only concrete, vendored component directories, e.g. "components/foo".
 # These exemptions never change the input to sensitive-content/conflict checks.
 VENDORED_DOC_ROOTS: tuple[str, ...] = ()
+# Documentation trees whose translation is not Simplified Chinese, as
+# (repository-relative directory, language tag). A document `name.md` there is
+# paired with `name.<tag>.md` instead of `name.zh_CN.md`; every other language
+# rule still applies.
+DOC_PEER_LANGUAGES: tuple[tuple[str, str], ...] = (
+    ("docs/agent-monitor", "vi"),
+)
+PEER_LANGUAGE_NAMES = {"zh_CN": "Simplified Chinese", "vi": "Vietnamese"}
+
+
+def peer_language(path: Path) -> str:
+    """Language tag of the translation required next to this document."""
+    for name, tag in DOC_PEER_LANGUAGES:
+        if path.is_relative_to(ROOT / name):
+            return tag
+    return "zh_CN"
 
 
 def vendored_document_roots(errors: list[str]) -> tuple[Path, ...]:
@@ -215,7 +231,7 @@ def check_community_document_links(files: list[Path], errors: list[str]) -> None
 def check_document_languages(
     files: list[Path], errors: list[str], vendored_roots: tuple[Path, ...] = ()
 ) -> None:
-    """Require an English default and a linked Simplified Chinese peer outside the root."""
+    """Require an English default and a linked translation peer outside the root."""
     markdown = {
         path for path in files
         if path.suffix.lower() == ".md" and not is_vendored_document(path, vendored_roots)
@@ -229,8 +245,10 @@ def check_document_languages(
         # The language exemption applies only to root README files.
         if path.parent == ROOT and ROOT_README_RE.fullmatch(path.name):
             continue
-        if name.endswith(".zh_CN.md"):
-            default_name = f"{name[:-len('.zh_CN.md')]}.md"
+        tag = peer_language(path)
+        peer_suffix = f".{tag}.md"
+        if name.endswith(peer_suffix):
+            default_name = f"{name[:-len(peer_suffix)]}.md"
             default_path = path.with_name(default_name)
             if default_path not in markdown:
                 errors.append(
@@ -242,15 +260,15 @@ def check_document_languages(
                 )
             continue
 
-        chinese_name = f"{path.stem}.zh_CN.md"
-        chinese_path = path.with_name(chinese_name)
-        if chinese_path not in markdown:
+        peer_name = f"{path.stem}{peer_suffix}"
+        peer_path = path.with_name(peer_name)
+        if peer_path not in markdown:
             errors.append(
-                f"{path.relative_to(ROOT).as_posix()}: missing Simplified Chinese peer {chinese_name}"
+                f"{path.relative_to(ROOT).as_posix()}: missing {PEER_LANGUAGE_NAMES[tag]} peer {peer_name}"
             )
-        elif chinese_name not in opening:
+        elif peer_name not in opening:
             errors.append(
-                f"{path.relative_to(ROOT).as_posix()}: missing top language link to {chinese_name}"
+                f"{path.relative_to(ROOT).as_posix()}: missing top language link to {peer_name}"
             )
 
         english_prose = text.replace("简体中文", "")
