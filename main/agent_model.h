@@ -12,6 +12,7 @@
 #include "agent_proto.h"
 
 #define AM_PROMPT_QUEUE_MAX 4
+#define AM_DETAIL_ITEMS_MAX 8  // items on a session's detail page
 
 // The relay sends a heartbeat every 5 s; treat it as gone after three misses.
 #define AM_RELAY_TIMEOUT_MS 15000U
@@ -40,6 +41,7 @@ typedef enum {
     AM_VIEW_PROMPT,
     AM_VIEW_PAIRING,
     AM_VIEW_MENU,
+    AM_VIEW_DETAIL,
 } am_view_t;
 
 typedef enum { AM_KEY_UP = 0, AM_KEY_DOWN, AM_KEY_OK } am_key_t;
@@ -80,6 +82,16 @@ typedef struct {
 } am_prompt_t;
 
 typedef struct {
+    am_item_kind_t kind;
+    char text[AM_PROMPT_DETAIL_MAX];
+} am_detail_item_t;
+
+typedef struct {
+    size_t count;
+    am_detail_item_t items[AM_DETAIL_ITEMS_MAX];
+} am_detail_t;
+
+typedef struct {
     am_session_t sessions[AM_SLOT_COUNT];
     am_prompt_t prompts[AM_PROMPT_QUEUE_MAX];  // FIFO, index 0 is on screen
     size_t prompt_count;
@@ -94,6 +106,13 @@ typedef struct {
     am_menu_item_t menu_item;
     bool sound_on;
 
+    uint8_t selected;       // slot highlighted in the session list
+    bool detail_open;
+    uint8_t detail_slot;
+    bool detail_loaded;     // false until the relay has delivered a page
+    am_detail_t detail;     // the page on screen
+    am_detail_t incoming;   // the page being received; shown once complete
+
     bool dimmed;
     bool swallow_key;  // the press that woke the screen must not also act
     uint32_t last_activity_ms;
@@ -104,6 +123,8 @@ typedef struct {
     bool backlight;      // model->dimmed changed
     bool unpair;         // delete the bond and drop the link
     bool save_settings;  // model->sound_on changed
+    int scroll;          // detail page: -1 = towards the top, +1 = towards the end
+    bool scroll_reset;   // detail page: jump back to the top
     am_beep_t beep;
     size_t tx_len;       // > 0: send tx to the relay
     char tx[AM_TX_MAX];

@@ -78,7 +78,7 @@ giây mà không in gì.
 | `linked - relay silent` | Relay đã dừng hoặc bị treo; thiết bị không nhận được gì trong 15 giây |
 | Một phiên không bao giờ biến mất | Terminal của nó bị tắt mà không có `SessionEnd`. Phiên bị loại sau 12 giờ hoặc khi relay khởi động lại |
 | Các phiên biến mất sau khi khởi động lại relay | Đúng như thiết kế: bảng nằm trong bộ nhớ. Mỗi phiên hiện lại khi có sự kiện tiếp theo |
-| Chữ có dấu hiện thành không dấu | Đúng như thiết kế: font của thiết bị là ASCII nên dấu bị bỏ |
+| Một số ký tự hiện thành khoảng trắng | Thiết bị chỉ vẽ được ASCII và chữ tiếng Việt; chữ viết khác, emoji và ký hiệu bị relay loại bỏ |
 | Thiết bị không hiện yêu cầu cho một tool | Tool đã được một quy tắc cấp quyền cho phép sẵn nên Claude Code không hỏi; hoặc đó là `AskUserQuestion` / `ExitPlanMode`, vốn được trả lời trên máy tính |
 
 `relay.py -v` ghi tên từng sự kiện hook và từng lần ghi BLE, thường đủ để thấy

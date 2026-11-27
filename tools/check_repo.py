@@ -41,6 +41,7 @@ VENDORED_DOC_ROOTS: tuple[str, ...] = ()
 # rule still applies.
 DOC_PEER_LANGUAGES: tuple[tuple[str, str], ...] = (
     ("docs/agent-monitor", "vi"),
+    ("assets/fonts", "vi"),
 )
 PEER_LANGUAGE_NAMES = {"zh_CN": "Simplified Chinese", "vi": "Vietnamese"}
 

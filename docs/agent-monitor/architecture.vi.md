@@ -82,6 +82,9 @@ làm rơi dòng.
   cầu đang chờ: khi đó không còn cách nào gửi quyết định đi.
 - Phím bị bỏ qua trong 0,7 giây sau khi một yêu cầu lên đầu hàng chờ.
 - Lần bấm đánh thức màn hình đang mờ không bao giờ kiêm luôn thao tác.
+- Trang chi tiết của phiên được lấy về khi mở và chỉ giữ trong RAM. Nó tự đóng
+  khi phiên kết thúc, khi mất kết nối hoặc mất relay, hay khi màn hình giảm
+  sáng; yêu cầu cấp quyền che nó đi và nó hiện lại sau đó.
 
 ### Dữ liệu lưu lâu dài
 
@@ -110,8 +113,19 @@ có sự kiện tiếp theo.
 
 ### Văn bản cho màn hình nhỏ
 
-Font trên thiết bị chỉ có ASCII in được. `protocol.clean()` bỏ dấu (nên tiếng
-Việt vẫn đọc được), thay mọi ký tự ngoài ASCII còn lại bằng dấu cách, gộp
-khoảng trắng và cắt ngắn. Vì vậy tab và xuống dòng không bao giờ xuất hiện bên
-trong một trường. Dòng chi tiết của phiên dài tối đa 95 ký tự; khi rộng hơn
-hàng hiển thị, nó tự chạy vòng trên màn hình để đọc được hết.
+Thiết bị vẽ được ASCII in được, các chữ Latin có dấu mà tiếng Việt dùng, và
+một ít dấu câu (gạch ngang, ngoặc kép cong, dấu ba chấm). ASCII lấy từ font
+Montserrat có sẵn của LVGL; phần còn lại lấy từ các bộ glyph con của cùng kiểu
+chữ nằm trong `assets/fonts/`, tạo bằng `tools/gen-agent-monitor-fonts.sh`. Các
+bộ con này là font chính vì chiều cao dòng của chúng đủ chỗ cho dấu chồng.
+
+`protocol.clean()` giữ lại những gì thiết bị vẽ được. Ký tự khác sẽ bị bỏ dấu
+nếu nhờ đó vẽ được, còn không thì thành dấu cách; khoảng trắng được gộp và văn
+bản bị cắt theo giới hạn tính bằng byte UTF-8, tại ranh giới giữa các ký tự. Vì
+vậy tab và xuống dòng không bao giờ xuất hiện bên trong một trường. Tập ký tự
+vẽ được được khai báo ở hai nơi — trong script tạo font và trong
+`DISPLAYABLE_RANGES` của `protocol.py` — và phải sửa cùng nhau.
+
+Dòng chi tiết của phiên dài tối đa 95 byte; khi rộng hơn hàng hiển thị, nó tự
+chạy vòng trên màn hình để đọc được hết. Các ký hiệu Markdown được gỡ khỏi câu
+trả lời của agent trước khi hiện ở trang chi tiết.

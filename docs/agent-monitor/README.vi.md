@@ -33,6 +33,8 @@ mới được test tự động:
 | Cho phép một yêu cầu, âm báo, giảm sáng màn hình | Chưa kiểm chứng trên thiết bị |
 | Yêu cầu của phiên thật: cho phép, từ chối, "quyết định trên máy tính" | Chưa kiểm chứng |
 | Nội dung câu hỏi của `AskUserQuestion` trên thiết bị | Chưa kiểm chứng trên thiết bị |
+| Chữ chạy, chọn phiên và trang chi tiết phiên | Chưa kiểm chứng trên thiết bị |
+| Dấu tiếng Việt trên thiết bị | Chưa kiểm chứng trên thiết bị |
 
 Có một điểm phụ thuộc vào hành vi của Claude Code mà tài liệu của nó không nêu
 rõ: hook không in gì thì hộp thoại cấp quyền thông thường vẫn hiện. Xem

@@ -25,6 +25,7 @@ does without this project.
 | Screen | Content |
 | --- | --- |
 | **Agents** | Up to six sessions. Colour bar: amber = working, red = waiting for you, green = idle. Each row shows the project folder, the current activity, and the time in that state. An activity line too long for its row scrolls so all of it can be read. |
+| **Session** | Opened from the list for one session: what it is doing now, your latest prompt, the agent's last reply, recent tool calls, and the folder. Scrolls when long. |
 | **Permission** | Appears on its own when an agent asks to run a tool: project, tool name, and the command or file involved. Questions with options (`AskUserQuestion`) and plan reviews are not offered here: the session turns red and you answer on the computer. |
 | **Pairing** | The six-digit passkey to type on the computer the first time. |
 | **Menu** | Sound on/off, unpair. |
@@ -39,13 +40,19 @@ The header shows the link state (`no link`, `securing link`, `linked`,
 | Permission | **hold OK** | Allow once |
 | Permission | **DOWN** | Deny |
 | Permission | **UP** | Decide on the computer instead |
+| Agents | **UP / DOWN** | Move the highlight between sessions |
+| Agents | **OK** | Open the highlighted session |
 | Agents | **hold OK** | Open the menu |
+| Session | **UP / DOWN**, **OK** | Scroll, go back |
 | Menu | **UP / DOWN**, **OK** | Move, select |
 | Menu → Unpair | **hold OK** | Forget the paired computer |
 
 Allowing takes a deliberate long press, and keys are ignored for the first
 0.7 s after a request appears, so a stray press cannot approve a command. The
 backlight dims after 30 s; the first press only wakes it.
+
+Text is shown with Vietnamese accents; characters outside ASCII and Vietnamese
+(other scripts, emoji) are dropped.
 
 Sounds: three short beeps for a permission request, one for an agent waiting on
 you, a rising pair when an agent finishes.
@@ -121,7 +128,7 @@ The full threat model is in [Security](docs/agent-monitor/security.md).
 
 ## Wire protocol
 
-One line of printable ASCII per message, fields separated by tabs, at most 240
+One line of UTF-8 text per message, fields separated by tabs, at most 240
 bytes. Defined in [`main/agent_proto.h`](main/agent_proto.h) and mirrored in
 [`tools/agent_monitor_relay/protocol.py`](tools/agent_monitor_relay/protocol.py).
 
@@ -133,6 +140,8 @@ bytes. Defined in [`main/agent_proto.h`](main/agent_proto.h) and mirrored in
 | relay → device | `P <id> <slot> <tool> <detail>` | Permission request. |
 | relay → device | `C <id>` | Request no longer needs an answer. |
 | device → relay | `D <id> <A\|N\|S>` | Allow / deny / decide on the computer. |
+| device → relay | `Q <slot>` / `Q -` | Send this session's detail page / the page was closed. |
+| relay → device | `B <slot>`, `T <slot> <kind> <text>`, `F <slot>` | A detail page: begin, items, end. |
 
 GATT service `a4e10001-6b1f-4c5e-9d2a-7f3c5e8b9a01`, write characteristic
 `…0002…` (relay → device), notify characteristic `…0003…` (device → relay).
@@ -147,6 +156,7 @@ main/agent_model.*   sessions, request queue, keys, dimming (pure C, host-tested
 main/agent_ble.*     NimBLE peripheral, pairing, bonding
 main/agent_ui.*      LVGL screens
 main/agent_sound.*   alert tones
+assets/fonts/        Vietnamese glyph subsets of Montserrat (OFL) and their source font
 main/main.c          start-up and the application task
 components/bsp/      board drivers, unchanged from the upstream baseline
 tools/agent_monitor_relay/

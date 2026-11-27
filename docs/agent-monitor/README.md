@@ -32,6 +32,8 @@ What has actually been observed on hardware, as opposed to covered by tests:
 | Allowing a request, alert tones, backlight dimming | Not yet verified on device |
 | A real session's request: allow, deny, and "decide on computer" | Not yet verified |
 | Question text for `AskUserQuestion` on the device | Not yet verified on device |
+| Scrolling detail lines, session selection, and the session detail page | Not yet verified on device |
+| Vietnamese accents on the device | Not yet verified on device |
 
 One item depends on Claude Code behaviour that its documentation does not
 state: that a hook which prints nothing leaves the normal permission prompt in

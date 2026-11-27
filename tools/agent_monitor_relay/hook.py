@@ -24,7 +24,7 @@ CONNECT_TIMEOUT_S = 0.5
 # stuck relay cannot hold the session for the hook's whole configured timeout.
 REPLY_TIMEOUT_S = 150.0
 # Tool inputs can carry whole files; the device shows a line or two.
-MAX_STRING = 600
+MAX_STRING = 1200
 
 FORWARDED_KEYS = (
     "hook_event_name",
@@ -35,6 +35,7 @@ FORWARDED_KEYS = (
     "prompt",
     "message",
     "notification_type",
+    "last_assistant_message",
 )
 
 

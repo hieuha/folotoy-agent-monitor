@@ -159,6 +159,11 @@ static bool apply_effects(const am_effects_t *fx)
     if (fx->backlight) bsp_display_backlight(s_model.dimmed ? BACKLIGHT_DIM : BACKLIGHT_ON);
     if (fx->save_settings) save_sound_setting(s_model.sound_on);
     if (fx->unpair) agent_ble_unpair();
+    if ((fx->scroll != 0 || fx->scroll_reset) && bsp_lvgl_lock(200)) {
+        if (fx->scroll_reset) agent_ui_scroll_top();
+        if (fx->scroll != 0) agent_ui_scroll(fx->scroll);
+        bsp_lvgl_unlock();
+    }
     return fx->redraw;
 }
 

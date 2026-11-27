@@ -35,6 +35,41 @@ static void remove_prompt(am_model_t *m, size_t index, uint32_t now_ms)
     if (index == 0) m->prompt_since_ms = now_ms;
 }
 
+static void close_detail(am_model_t *m, am_effects_t *fx, bool tell_relay)
+{
+    if (!m->detail_open) return;
+    m->detail_open = false;
+    // Without this the relay would keep sending a page nobody is reading.
+    if (tell_relay && fx->tx_len == 0) {
+        fx->tx_len = am_format_detail_request(fx->tx, sizeof(fx->tx), -1);
+    }
+    fx->redraw = true;
+}
+
+// Keep the highlight on a session that exists.
+static void normalise_selection(am_model_t *m)
+{
+    if (m->sessions[m->selected].used) return;
+    for (uint8_t i = 0; i < AM_SLOT_COUNT; i++) {
+        if (m->sessions[i].used) {
+            m->selected = i;
+            return;
+        }
+    }
+    m->selected = 0;
+}
+
+static void move_selection(am_model_t *m, int step)
+{
+    for (int i = 1; i <= AM_SLOT_COUNT; i++) {
+        uint8_t slot = (uint8_t)((m->selected + AM_SLOT_COUNT + step * i) % AM_SLOT_COUNT);
+        if (m->sessions[slot].used) {
+            m->selected = slot;
+            return;
+        }
+    }
+}
+
 static void send_decision(am_effects_t *fx, const char *id, am_decision_t decision)
 {
     fx->tx_len = am_format_decision(fx->tx, sizeof(fx->tx), id, decision);
@@ -51,6 +86,7 @@ am_view_t am_model_view(const am_model_t *m)
 {
     if (m->link == AM_LINK_PAIRING) return AM_VIEW_PAIRING;
     if (m->prompt_count > 0 && m->link == AM_LINK_SECURE) return AM_VIEW_PROMPT;
+    if (m->detail_open) return AM_VIEW_DETAIL;
     if (m->menu_open) return AM_VIEW_MENU;
     return AM_VIEW_SESSIONS;
 }
@@ -71,6 +107,8 @@ static void apply_session(am_model_t *m, const am_msg_t *msg, am_effects_t *fx, 
 
     if (msg->state == AM_SESSION_ENDED) {
         s->used = false;
+        if (m->detail_slot == msg->slot) close_detail(m, fx, true);
+        normalise_selection(m);
         // A closed session can no longer use a decision.
         for (size_t i = m->prompt_count; i-- > 0;) {
             if (m->prompts[i].slot == msg->slot) remove_prompt(m, i, now_ms);
@@ -86,6 +124,7 @@ static void apply_session(am_model_t *m, const am_msg_t *msg, am_effects_t *fx, 
     s->state = msg->state;
     memcpy(s->name, msg->name, sizeof(s->name));
     memcpy(s->detail, msg->detail, sizeof(s->detail));
+    normalise_selection(m);
 
     if (was_used && previous == msg->state) return;
     if (msg->state == AM_SESSION_ATTENTION) {
@@ -144,6 +183,26 @@ am_effects_t am_model_on_line(am_model_t *m, const char *line, size_t len, uint3
     case AM_MSG_RESET:
         memset(m->sessions, 0, sizeof(m->sessions));
         clear_prompts(m);
+        // The relay starts over and no longer knows which page was open.
+        close_detail(m, &fx, false);
+        break;
+    case AM_MSG_DETAIL_BEGIN:
+        if (m->detail_open && msg.slot == m->detail_slot) m->incoming.count = 0;
+        return fx;
+    case AM_MSG_DETAIL_ITEM:
+        if (m->detail_open && msg.slot == m->detail_slot &&
+            m->incoming.count < AM_DETAIL_ITEMS_MAX) {
+            am_detail_item_t *item = &m->incoming.items[m->incoming.count++];
+
+            item->kind = msg.kind;
+            memcpy(item->text, msg.detail, sizeof(item->text));
+        }
+        return fx;
+    case AM_MSG_DETAIL_END:
+        // Swap in the whole page at once so a half-received one is never shown.
+        if (!m->detail_open || msg.slot != m->detail_slot) return fx;
+        m->detail = m->incoming;
+        m->detail_loaded = true;
         break;
     case AM_MSG_SESSION:
         apply_session(m, &msg, &fx, now_ms);
@@ -185,6 +244,44 @@ static void prompt_key(am_model_t *m, am_key_t key, am_press_t press, am_effects
     }
     send_decision(fx, m->prompts[0].id, decision);
     remove_prompt(m, 0, now_ms);
+    fx->redraw = true;
+}
+
+static void detail_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx)
+{
+    if (press != AM_PRESS_CLICK) return;
+    if (key == AM_KEY_OK) {
+        close_detail(m, fx, true);
+    } else {
+        fx->scroll = key == AM_KEY_UP ? -1 : 1;
+    }
+}
+
+static void sessions_key(am_model_t *m, am_key_t key, am_press_t press, am_effects_t *fx)
+{
+    if (key == AM_KEY_OK && press == AM_PRESS_LONG) {
+        m->menu_open = true;
+        m->menu_item = AM_MENU_SOUND;
+    } else if (press != AM_PRESS_CLICK) {
+        return;
+    } else if (key == AM_KEY_OK) {
+        // A page can only come from a relay that is there to send it.
+        if (!m->sessions[m->selected].used || m->link != AM_LINK_SECURE || !m->relay_alive) {
+            return;
+        }
+        m->detail_open = true;
+        m->detail_slot = m->selected;
+        m->detail_loaded = false;
+        m->detail.count = 0;
+        m->incoming.count = 0;
+        fx->scroll_reset = true;
+        fx->tx_len = am_format_detail_request(fx->tx, sizeof(fx->tx), m->selected);
+    } else {
+        uint8_t before = m->selected;
+
+        move_selection(m, key == AM_KEY_UP ? -1 : 1);
+        if (m->selected == before) return;
+    }
     fx->redraw = true;
 }
 
@@ -235,11 +332,10 @@ am_effects_t am_model_on_key(am_model_t *m, am_key_t key, am_press_t press, uint
         menu_key(m, key, press, &fx);
         break;
     case AM_VIEW_SESSIONS:
-        if (key == AM_KEY_OK && press == AM_PRESS_LONG) {
-            m->menu_open = true;
-            m->menu_item = AM_MENU_SOUND;
-            fx.redraw = true;
-        }
+        sessions_key(m, key, press, &fx);
+        break;
+    case AM_VIEW_DETAIL:
+        detail_key(m, key, press, &fx);
         break;
     case AM_VIEW_PAIRING:
         break;
@@ -275,6 +371,7 @@ am_effects_t am_model_on_link(am_model_t *m, am_link_event_t ev, uint32_t passke
         m->relay_alive = false;
         // Nothing can deliver a decision now; the computer asks instead.
         clear_prompts(m);
+        close_detail(m, &fx, false);
         break;
     }
     return fx;
@@ -288,6 +385,7 @@ am_effects_t am_model_on_tick(am_model_t *m, uint32_t now_ms)
         now_ms - m->last_rx_ms > AM_RELAY_TIMEOUT_MS) {
         m->relay_alive = false;
         clear_prompts(m);
+        close_detail(m, &fx, false);
         fx.redraw = true;
     }
 
@@ -298,6 +396,7 @@ am_effects_t am_model_on_tick(am_model_t *m, uint32_t now_ms)
     } else if (!m->dimmed && now_ms - m->last_activity_ms > AM_DIM_AFTER_MS) {
         m->dimmed = true;
         m->menu_open = false;
+        close_detail(m, &fx, true);
         fx.backlight = true;
         fx.redraw = true;
     }

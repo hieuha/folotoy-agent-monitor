@@ -125,7 +125,7 @@ class BleLink:
         client = self._client
         if client is None:
             return False
-        data = (line[: protocol.LINE_MAX] + "\n").encode("ascii", "replace")
+        data = (line + "\n").encode("utf-8")
         async with self._write_lock:
             try:
                 chunk = max(20, client.mtu_size - 3)
@@ -155,21 +155,34 @@ class Relay:
         self.table = protocol.SessionTable()
         self.pending: dict[str, PendingPrompt] = {}
         self.dirty: dict[int, str] = {}  # slot -> newest unsent session line
+        self.detail_slot: int | None = None  # session whose detail page the device shows
+        self.detail_dirty = False
         self.decision_timeout = decision_timeout
         self.link = link_factory(self._on_link_ready, self._on_device_line)
 
     def _mark(self, line: str | None) -> None:
         """Queue a session line; a newer one for the same slot replaces it."""
         if line:
-            self.dirty[int(line.split("\t")[1])] = line
+            slot = int(line.split("\t")[1])
+            self.dirty[slot] = line
+            # An open detail page follows its session.
+            if slot == self.detail_slot:
+                self.detail_dirty = True
 
     async def _on_link_ready(self) -> None:
         self.dirty.clear()
+        # A device that just connected is showing the list, not a page.
+        self.detail_slot, self.detail_dirty = None, False
         for line in self.table.snapshot() + [p.line for p in self.pending.values()]:
             if not await self.link.send(line):
                 return
 
     def _on_device_line(self, line: str) -> None:
+        request = protocol.parse_detail_request(line)
+        if request:
+            self.detail_slot = request[1]
+            self.detail_dirty = request[0]
+            return
         parsed = protocol.parse_decision(line)
         if not parsed:
             log.debug("ignored device line %r", line)
@@ -185,6 +198,12 @@ class Relay:
                 slot = next(iter(self.dirty))
                 if not await self.link.send(self.dirty.pop(slot)):
                     break
+            if self.detail_dirty and self.link.ready:
+                self.detail_dirty = False
+                session = self.table.by_slot(self.detail_slot)
+                for line in session.detail_lines() if session else []:
+                    if not await self.link.send(line):
+                        break
 
     async def heartbeat_loop(self) -> None:
         while True:

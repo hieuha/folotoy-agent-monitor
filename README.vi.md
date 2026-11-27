@@ -25,6 +25,7 @@ hỏi trên terminal y như khi không có dự án này.
 | Màn hình | Nội dung |
 | --- | --- |
 | **Agents** | Tối đa sáu phiên. Thanh màu: hổ phách = đang chạy, đỏ = đang chờ bạn, xanh lá = rảnh. Mỗi hàng hiện thư mục project, hoạt động hiện tại và thời gian ở trạng thái đó. Dòng hoạt động dài hơn hàng sẽ tự chạy để đọc được hết. |
+| **Session** | Mở từ danh sách cho một phiên: phiên đang làm gì, prompt gần nhất của bạn, câu trả lời cuối của agent, các lệnh gọi tool gần đây và thư mục. Cuộn được khi dài. |
 | **Permission** | Tự hiện khi agent xin chạy một tool: project, tên tool, và lệnh hoặc file liên quan. Câu hỏi có lựa chọn (`AskUserQuestion`) và duyệt kế hoạch không được đưa lên đây: phiên chuyển sang đỏ và bạn trả lời trên máy tính. |
 | **Pairing** | Passkey sáu chữ số cần gõ trên máy tính ở lần đầu. |
 | **Menu** | Bật/tắt âm thanh, huỷ ghép đôi. |
@@ -39,13 +40,19 @@ Phần đầu màn hình hiện trạng thái kết nối (`no link`, `securing 
 | Permission | **giữ OK** | Cho phép một lần |
 | Permission | **DOWN** | Từ chối |
 | Permission | **UP** | Để quyết định trên máy tính |
+| Agents | **UP / DOWN** | Di chuyển vạch chọn giữa các phiên |
+| Agents | **OK** | Mở phiên đang chọn |
 | Agents | **giữ OK** | Mở menu |
+| Session | **UP / DOWN**, **OK** | Cuộn, quay lại |
 | Menu | **UP / DOWN**, **OK** | Di chuyển, chọn |
 | Menu → Unpair | **giữ OK** | Quên máy tính đã ghép đôi |
 
 Cho phép đòi hỏi một lần giữ nút có chủ đích, và phím bị bỏ qua trong 0,7 giây
 đầu sau khi yêu cầu xuất hiện, nên một lần bấm nhầm không thể duyệt một lệnh.
 Màn hình giảm sáng sau 30 giây; lần bấm đầu tiên chỉ đánh thức.
+
+Chữ được hiển thị có dấu tiếng Việt; ký tự ngoài ASCII và tiếng Việt (chữ viết
+khác, emoji) bị loại bỏ.
 
 Âm báo: ba tiếng bíp ngắn cho yêu cầu cấp quyền, một tiếng khi agent đang chờ
 bạn, hai tiếng cao dần khi agent chạy xong.
@@ -119,7 +126,7 @@ Mô hình đe doạ đầy đủ nằm ở [Bảo mật](docs/agent-monitor/secu
 
 ## Giao thức truyền
 
-Mỗi thông điệp là một dòng ASCII in được, các trường cách nhau bằng tab, tối đa
+Mỗi thông điệp là một dòng văn bản UTF-8, các trường cách nhau bằng tab, tối đa
 240 byte. Định nghĩa trong [`main/agent_proto.h`](main/agent_proto.h) và được
 phản chiếu trong
 [`tools/agent_monitor_relay/protocol.py`](tools/agent_monitor_relay/protocol.py).
@@ -132,6 +139,8 @@ phản chiếu trong
 | relay → thiết bị | `P <id> <slot> <tool> <detail>` | Yêu cầu cấp quyền. |
 | relay → thiết bị | `C <id>` | Yêu cầu không còn cần trả lời. |
 | thiết bị → relay | `D <id> <A\|N\|S>` | Cho phép / từ chối / quyết định trên máy tính. |
+| thiết bị → relay | `Q <slot>` / `Q -` | Gửi trang chi tiết của phiên này / trang đã đóng. |
+| relay → thiết bị | `B <slot>`, `T <slot> <kind> <text>`, `F <slot>` | Một trang chi tiết: bắt đầu, các mục, kết thúc. |
 
 Service GATT `a4e10001-6b1f-4c5e-9d2a-7f3c5e8b9a01`, characteristic ghi
 `…0002…` (relay → thiết bị), characteristic notify `…0003…` (thiết bị → relay).
@@ -147,6 +156,7 @@ main/agent_model.*   phiên, hàng chờ yêu cầu, phím, giảm sáng (C thu�
 main/agent_ble.*     peripheral NimBLE, ghép đôi, bonding
 main/agent_ui.*      màn hình LVGL
 main/agent_sound.*   âm báo
+assets/fonts/        bộ glyph tiếng Việt của Montserrat (OFL) và font nguồn
 main/main.c          khởi động và task ứng dụng
 components/bsp/      driver của bo mạch, giữ nguyên từ bản gốc upstream
 tools/agent_monitor_relay/

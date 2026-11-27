@@ -302,6 +302,148 @@ static void test_dimming(void)
     assert(fx.backlight && !m.dimmed && !m.menu_open);
 }
 
+static void test_selection(void)
+{
+    am_model_t m;
+    am_effects_t fx;
+
+    secure_model(&m, 1000);
+    // With nothing to select, the keys do nothing.
+    fx = click(&m, AM_KEY_DOWN, 1100);
+    assert(!fx.redraw && m.selected == 0);
+
+    line(&m, "S\t1\tW\ta\t", 1200);
+    assert(m.selected == 1);  // the highlight lands on the only session
+    line(&m, "S\t3\tW\tb\t", 1300);
+    line(&m, "S\t4\tI\tc\t", 1400);
+    assert(m.selected == 1);
+
+    // DOWN and UP skip empty slots and wrap around.
+    fx = click(&m, AM_KEY_DOWN, 1500);
+    assert(fx.redraw && m.selected == 3);
+    click(&m, AM_KEY_DOWN, 1600);
+    assert(m.selected == 4);
+    click(&m, AM_KEY_DOWN, 1700);
+    assert(m.selected == 1);
+    click(&m, AM_KEY_UP, 1800);
+    assert(m.selected == 4);
+
+    // When the highlighted session ends, the highlight moves to one that exists.
+    line(&m, "S\t4\tE\t\t", 1900);
+    assert(m.selected == 1);
+}
+
+static void test_detail_page(void)
+{
+    am_model_t m;
+    am_effects_t fx;
+
+    secure_model(&m, 1000);
+    line(&m, "S\t2\tW\tproj\tBash: make", 1100);
+
+    fx = click(&m, AM_KEY_OK, 1200);
+    assert(fx.redraw && fx.scroll_reset && strcmp(fx.tx, "Q\t2\n") == 0 && fx.tx_len == 4);
+    assert(am_model_view(&m) == AM_VIEW_DETAIL && !m.detail_loaded && m.detail.count == 0);
+
+    // A page is shown only once it has arrived whole.
+    fx = line(&m, "B\t2", 1300);
+    assert(!fx.redraw);
+    fx = line(&m, "T\t2\tN\tBash: make", 1310);
+    assert(!fx.redraw && m.detail.count == 0);
+    line(&m, "T\t2\tP\tbuild the firmware", 1320);
+    fx = line(&m, "F\t2", 1330);
+    assert(fx.redraw && m.detail_loaded && m.detail.count == 2);
+    assert(m.detail.items[0].kind == AM_ITEM_NOW);
+    assert(strcmp(m.detail.items[1].text, "build the firmware") == 0);
+
+    // A refresh replaces the page; the old one stays up until the new one ends.
+    line(&m, "B\t2", 1400);
+    line(&m, "T\t2\tN\tEdit: main.c", 1410);
+    assert(m.detail.count == 2);
+    line(&m, "F\t2", 1420);
+    assert(m.detail.count == 1 && strcmp(m.detail.items[0].text, "Edit: main.c") == 0);
+
+    // Pages for another session, and items beyond the limit, are ignored.
+    line(&m, "B\t3", 1500);
+    line(&m, "T\t3\tN\tother", 1510);
+    fx = line(&m, "F\t3", 1520);
+    assert(!fx.redraw && strcmp(m.detail.items[0].text, "Edit: main.c") == 0);
+    line(&m, "B\t2", 1600);
+    for (int i = 0; i < AM_DETAIL_ITEMS_MAX + 3; i++) line(&m, "T\t2\tH\tx", 1610);
+    line(&m, "F\t2", 1620);
+    assert(m.detail.count == AM_DETAIL_ITEMS_MAX);
+
+    // UP and DOWN scroll; OK closes and tells the relay.
+    fx = click(&m, AM_KEY_DOWN, 1700);
+    assert(fx.scroll == 1 && fx.tx_len == 0);
+    fx = click(&m, AM_KEY_UP, 1800);
+    assert(fx.scroll == -1);
+    fx = hold(&m, AM_KEY_OK, 1900);
+    assert(am_model_view(&m) == AM_VIEW_DETAIL);  // a long press does not open the menu here
+    fx = click(&m, AM_KEY_OK, 2000);
+    assert(fx.redraw && strcmp(fx.tx, "Q\t-\n") == 0 && am_model_view(&m) == AM_VIEW_SESSIONS);
+
+    // Late items for a page that is no longer open are dropped.
+    line(&m, "B\t2", 2100);
+    line(&m, "T\t2\tN\tlate", 2110);
+    fx = line(&m, "F\t2", 2120);
+    assert(!fx.redraw && !m.detail_open);
+}
+
+static void test_detail_page_closes_itself(void)
+{
+    am_model_t m;
+    am_effects_t fx;
+
+    // A permission request covers the page and the page is still there afterwards.
+    secure_model(&m, 1000);
+    line(&m, "S\t0\tW\tproj\t", 1100);
+    click(&m, AM_KEY_OK, 1200);
+    line(&m, "P\tid1\t0\tBash\trm", 1300);
+    assert(am_model_view(&m) == AM_VIEW_PROMPT);
+    click(&m, AM_KEY_DOWN, 2500);
+    assert(am_model_view(&m) == AM_VIEW_DETAIL);
+
+    // The session ending closes its page and tells the relay.
+    fx = line(&m, "S\t0\tE\t\t", 2600);
+    assert(!m.detail_open && strcmp(fx.tx, "Q\t-\n") == 0);
+
+    // Losing the link closes it without trying to send anything.
+    secure_model(&m, 1000);
+    line(&m, "S\t0\tW\tproj\t", 1100);
+    click(&m, AM_KEY_OK, 1200);
+    fx = am_model_on_link(&m, AM_LINK_EV_DISCONNECTED, 0, 1300);
+    assert(!m.detail_open && fx.tx_len == 0);
+
+    // So does a relay that goes silent, and a snapshot reset.
+    secure_model(&m, 1000);
+    line(&m, "S\t0\tW\tproj\t", 1100);
+    click(&m, AM_KEY_OK, 1200);
+    fx = am_model_on_tick(&m, 1101 + AM_RELAY_TIMEOUT_MS);
+    assert(!m.detail_open && fx.tx_len == 0);
+
+    secure_model(&m, 1000);
+    line(&m, "S\t0\tW\tproj\t", 1100);
+    click(&m, AM_KEY_OK, 1200);
+    fx = line(&m, "X", 1300);
+    assert(!m.detail_open && fx.tx_len == 0);
+
+    // Dimming closes it and tells the relay to stop sending.
+    secure_model(&m, 1000);
+    line(&m, "S\t0\tW\tproj\t", 1100);
+    click(&m, AM_KEY_OK, 1200);
+    for (uint32_t t = 5000; t <= 1200 + AM_DIM_AFTER_MS; t += 5000) line(&m, "H", t);
+    fx = am_model_on_tick(&m, 1201 + AM_DIM_AFTER_MS);
+    assert(m.dimmed && !m.detail_open && strcmp(fx.tx, "Q\t-\n") == 0);
+
+    // A page cannot be opened when there is no relay to send it.
+    secure_model(&m, 1000);
+    line(&m, "S\t0\tW\tproj\t", 1100);
+    am_model_on_tick(&m, 1101 + AM_RELAY_TIMEOUT_MS);
+    fx = click(&m, AM_KEY_OK, 20000);
+    assert(!m.detail_open && fx.tx_len == 0);
+}
+
 static void test_format_elapsed(void)
 {
     char out[8];
@@ -331,6 +473,9 @@ int main(void)
     test_prompts_dropped_when_undeliverable();
     test_menu();
     test_dimming();
+    test_selection();
+    test_detail_page();
+    test_detail_page_closes_itself();
     test_format_elapsed();
     printf("test_agent_model: PASS\n");
     return 0;

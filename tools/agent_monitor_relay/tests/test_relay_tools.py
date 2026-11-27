@@ -19,25 +19,120 @@ def event(kind: str, session: str = "s1", **extra) -> dict:
 
 
 class CleanTest(unittest.TestCase):
-    def test_strips_separators_and_accents(self):
+    def test_keeps_vietnamese_and_strips_separators(self):
         self.assertEqual(protocol.clean("a\tb\nc", 20), "a b c")
-        self.assertEqual(protocol.clean("  Xin chào  Việt Nam đẹp ", 40), "Xin chao Viet Nam dep")
-        self.assertEqual(protocol.clean("日本 ok", 20), "ok")
+        self.assertEqual(protocol.clean("  Xin chào  Việt Nam đẹp ", 60), "Xin chào Việt Nam đẹp")
+        # Decomposed input (base letter + combining marks) is composed first.
+        self.assertEqual(protocol.clean("Vie\u0302\u0323t", 20), "Việt")
         self.assertEqual(protocol.clean(None, 20), "")
 
-    def test_truncates(self):
+    def test_undrawable_characters_degrade(self):
+        # "ř" has no glyph but its base letter does; "á" has one and is kept.
+        self.assertEqual(protocol.clean("Dvořák", 20), "Dvorák")
+        # No stand-in at all.
+        self.assertEqual(protocol.clean("日本 ok ✓", 20), "ok")
+        self.assertEqual(protocol.clean("a\x07b\x7fc", 20), "a b c")
+        for ch in protocol.clean("“quote” – dash … ellipsis", 60):
+            self.assertTrue(protocol.displayable(ch))
+
+    def test_truncates_by_bytes_between_characters(self):
         self.assertEqual(protocol.clean("abcdefghij", 6), "abcd..")
         self.assertEqual(protocol.clean("abcdef", 6), "abcdef")
+        # "đ" is two bytes: five of them do not fit in seven bytes.
+        cut = protocol.clean("đđđđđ", 7)
+        self.assertEqual(cut, "đđ..")
+        self.assertLessEqual(len(cut.encode()), 7)
+        cut.encode().decode()  # still valid UTF-8
+
+    def test_split_text(self):
+        self.assertEqual(protocol.split_text("", 10, 2), [])
+        self.assertEqual(protocol.split_text("short", 10, 2), ["short"])
+        self.assertEqual(protocol.split_text("one two three four", 10, 2), ["one two", "three four"])
+        self.assertEqual(protocol.split_text("one two three four five six", 10, 2), ["one two", "three four"])
+        for part in protocol.split_text("Tiếng Việt có dấu " * 20, 40, 3):
+            self.assertLessEqual(len(part.encode()), 40)
+        self.assertEqual(len(protocol.split_text("Tiếng Việt có dấu " * 20, 40, 3)), 3)
+
+    def test_plain(self):
+        text = "## Done\n**Build:** `PASS`\n```text\nok\n```\n| a | b |\n|---|---|\n__init__"
+        self.assertEqual(protocol.clean(protocol.plain(text), 80), "Done Build: PASS ok a b __init__")
 
     def test_lines_fit_the_device(self):
-        long = "x" * 1000
+        long = "ữ" * 1000  # three bytes each: the worst case for byte limits
         for line in (
             protocol.session_line(5, protocol.WORKING, long, long),
             protocol.prompt_line("deadbeef", 5, long, long),
         ):
-            self.assertLessEqual(len(line), protocol.LINE_MAX)
+            self.assertLessEqual(len(line.encode()), protocol.LINE_MAX)
             self.assertEqual(line.count("\t"), 4)
             self.assertNotIn("\n", line)
+
+
+class DetailTest(unittest.TestCase):
+    def test_parse_request(self):
+        self.assertEqual(protocol.parse_detail_request("Q\t3"), (True, 3))
+        self.assertEqual(protocol.parse_detail_request("Q\t-\n"), (False, None))
+        for line in ("Q", "Q\t6", "Q\t12", "Q\tx", "D\tab\tA", "Q\t1\t2"):
+            self.assertIsNone(protocol.parse_detail_request(line), line)
+
+    def test_page_follows_the_session(self):
+        table = SessionTable()
+        table.apply(event("UserPromptSubmit", prompt="Sửa lỗi đăng nhập"), 1)
+        session = table.get("s1")
+        self.assertEqual(
+            session.detail_lines(),
+            ["B\t0", "T\t0\tP\tSửa lỗi đăng nhập", "T\t0\tN\tSửa lỗi đăng nhập", "T\t0\tD\t/work/proj", "F\t0"],
+        )
+
+        for command in ("ls", "ls", "make", "pytest"):
+            table.apply(event("PreToolUse", tool_name="Bash", tool_input={"command": command}), 2)
+        self.assertEqual(session.detail_lines()[2:5], ["T\t0\tN\tBash: pytest", "T\t0\tH\tBash: make", "T\t0\tH\tBash: ls"])
+
+        # Once idle there is no "now"; the reply takes its place, without Markdown.
+        table.apply(event("Stop", last_assistant_message="**All** tests `pass`."), 3)
+        self.assertEqual(
+            session.detail_lines(),
+            [
+                "B\t0",
+                "T\t0\tP\tSửa lỗi đăng nhập",
+                "T\t0\tR\tAll tests pass.",
+                "T\t0\tH\tBash: pytest",
+                "T\t0\tH\tBash: make",
+                "T\t0\tH\tBash: ls",
+                "T\t0\tD\t/work/proj",
+                "F\t0",
+            ],
+        )
+        self.assertIs(table.by_slot(0), session)
+        self.assertIsNone(table.by_slot(1))
+        self.assertIsNone(table.by_slot(None))
+
+        # A new prompt starts a new turn: the old reply and calls are gone.
+        table.apply(event("UserPromptSubmit", prompt="next"), 4)
+        self.assertEqual(
+            session.detail_lines(),
+            ["B\t0", "T\t0\tP\tnext", "T\t0\tN\tnext", "T\t0\tD\t/work/proj", "F\t0"],
+        )
+
+        # A long reply continues over two items.
+        table.apply(event("Stop", last_assistant_message="từ " * 200), 5)
+        replies = [line for line in session.detail_lines() if line.startswith("T\t0\tR\t")]
+        self.assertEqual(len(replies), 2)
+
+    def test_page_fits_the_device(self):
+        table = SessionTable()
+        table.apply(event("UserPromptSubmit", prompt="ữ" * 1000), 1)
+        session = table.get("s1")
+        for i in range(20):
+            table.apply(event("PreToolUse", tool_name="Bash", tool_input={"command": f"c{i} " + "x" * 500}), 2)
+        session.reply = "ữ" * 1000
+        lines = session.detail_lines()
+        self.assertLessEqual(len(lines), protocol.DETAIL_ITEMS_MAX + 2)
+        self.assertEqual(len(session.history), protocol.HISTORY_MAX)
+        for line in lines:
+            self.assertLessEqual(len(line.encode()), protocol.LINE_MAX)
+            self.assertNotIn("\n", line)
+            self.assertLessEqual(line.count("\t"), 3)
 
 
 class DecisionTest(unittest.TestCase):

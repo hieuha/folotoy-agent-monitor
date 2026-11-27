@@ -20,8 +20,9 @@ khi sửa phải sửa cả hai và cập nhật test của chúng.
 | Characteristic RX | `a4e10002-…` — ghi có phản hồi, relay → thiết bị, yêu cầu kết nối đã mã hoá và xác thực |
 | Characteristic TX | `a4e10003-…` — notify, thiết bị → relay |
 
-Mỗi thông điệp là một dòng ASCII in được, kết thúc bằng `\n`, các trường cách
-nhau bằng `\t`, dài tối đa 240 byte không kể ký tự kết thúc. Một lần ghi BLE có
+Mỗi thông điệp là một dòng văn bản UTF-8, kết thúc bằng `\n`, các trường cách
+nhau bằng `\t`, dài tối đa 240 byte không kể ký tự kết thúc. Mọi giới hạn độ
+dài dưới đây tính bằng byte; một chữ tiếng Việt có dấu chiếm hai hoặc ba byte. Một lần ghi BLE có
 thể mang một phần của dòng hoặc nhiều dòng; thiết bị tự ghép lại. Dòng dài hơn
 240 byte bị bỏ cho tới ký tự kết thúc của nó.
 
@@ -34,17 +35,24 @@ thể mang một phần của dòng hoặc nhiều dòng; thiết bị tự ghé
 | `S <slot> <state> <name> <detail>` | Tạo hoặc cập nhật một phiên |
 | `P <id> <slot> <tool> <detail>` | Yêu cầu cấp quyền đang chờ quyết định |
 | `C <id>` | Yêu cầu không còn cần quyết định |
+| `B <slot>` | Bắt đầu trang chi tiết của một phiên |
+| `T <slot> <kind> <text>` | Một mục của trang đó |
+| `F <slot>` | Kết thúc trang. Tới lúc này thiết bị mới hiển thị, nên trang nhận dở không bao giờ hiện ra |
 
 | Trường | Quy tắc |
 | --- | --- |
 | `slot` | Một chữ số, `0`–`5` |
 | `state` | `W` đang chạy, `A` đang chờ người dùng, `I` rảnh, `E` đã kết thúc (xoá phiên) |
-| `name` | Tối đa 19 ký tự; cũng dùng cho tên tool trong `P` |
-| `detail` | Tối đa 95 ký tự trong `S` (tự chạy trên thiết bị khi rộng hơn hàng hiển thị), 183 trong `P`. Là trường cuối nên không được chứa tab; thiết bị đổi tab thành `?` |
+| `name` | Tối đa 19 byte; cũng dùng cho tên tool trong `P` |
+| `detail` | Tối đa 95 byte trong `S` (tự chạy trên thiết bị khi rộng hơn hàng hiển thị), 183 trong `P`. Là trường cuối nên không được chứa tab; thiết bị đổi tab thành `?` |
 | `id` | 1–9 chữ cái hoặc chữ số ASCII. Relay dùng 8 chữ số hex |
+| `kind` | `N` hoạt động hiện tại, `P` prompt gần nhất, `R` câu trả lời cuối của agent, `H` một lệnh gọi tool trước đó, `D` thư mục làm việc |
+| `text` | Tối đa 183 byte. Một trang chứa tối đa 8 mục; prompt hoặc câu trả lời dài được nối tiếp qua hai mục liền nhau cùng loại |
 
-Thiết bị cắt bớt văn bản quá dài và thay các byte ngoài ASCII in được bằng `?`.
-Mọi dòng sai định dạng khác đều bị bỏ qua.
+Thiết bị cắt bớt văn bản quá dài tại ranh giới ký tự và thay các byte điều
+khiển cùng chuỗi UTF-8 sai bằng `?`. Mọi dòng sai định dạng khác đều bị bỏ qua.
+Relay chỉ gửi những ký tự có trong font của thiết bị; xem
+[Kiến trúc](architecture.vi.md#văn-bản-cho-màn-hình-nhỏ).
 
 ### Thông điệp từ thiết bị
 
@@ -53,6 +61,8 @@ Mọi dòng sai định dạng khác đều bị bỏ qua.
 | `D <id> A` | Cho phép |
 | `D <id> N` | Từ chối |
 | `D <id> S` | Bỏ qua: để máy tính hỏi. Gửi khi người dùng bấm UP, hoặc gửi ngay khi hàng chờ bốn yêu cầu của thiết bị đã đầy |
+| `Q <slot>` | Người dùng mở trang chi tiết của phiên này; hãy gửi trang, và gửi lại mỗi khi phiên thay đổi |
+| `Q -` | Trang chi tiết đã đóng; ngừng gửi |
 
 ### Trình tự
 
@@ -77,6 +87,25 @@ relay → thiết bị   S 0 W proj Bash: allowed
 Yêu cầu được gửi trước dòng cập nhật phiên để thiết bị chỉ phát một cảnh báo
 thay vì hai. Nếu hết thời gian chờ hoặc hook biến mất, relay gửi `C 3f9a12cc`.
 
+Trang chi tiết:
+
+```text
+thiết bị → relay   Q 0
+relay → thiết bị   B 0
+relay → thiết bị   T 0 N Bash: idf.py build
+relay → thiết bị   T 0 P build the firmware and fix any warnings
+relay → thiết bị   T 0 H Edit: main/main.c
+relay → thiết bị   T 0 D /Users/me/Projects/app
+relay → thiết bị   F 0
+…                                    trang được gửi lại khi phiên 0 thay đổi
+thiết bị → relay   Q -
+```
+
+Với mỗi phiên, relay giữ prompt gần nhất, câu trả lời cuối (từ trường
+`last_assistant_message` của hook `Stop`) và bốn lệnh gọi tool gần nhất. Prompt
+mới sẽ xoá câu trả lời và các lệnh gọi tool của lượt trước. Không có gì được
+gửi cho tới khi một trang được yêu cầu.
+
 ### Kiểm tra còn sống
 
 Thiết bị coi relay là đã mất sau 15 giây không nhận được dòng nào. Khi đó nó bỏ
@@ -90,7 +119,7 @@ Socket là `~/.agent-monitor/relay.sock`, trừ khi `AGENT_MONITOR_SOCKET` hoặ
 
 Hook gửi một dòng JSON chứa một phần dữ liệu đầu vào của hook:
 `hook_event_name`, `session_id`, `cwd`, `tool_name`, `tool_input`, `prompt`,
-`message`, `notification_type`. Chuỗi bị cắt còn 600 ký tự, object còn 16 khoá
+`message`, `notification_type`, `last_assistant_message`. Chuỗi bị cắt còn 1200 ký tự, object còn 16 khoá
 và danh sách còn 8 phần tử, vì đầu vào của tool có thể chứa cả file.
 
 Chỉ `PermissionRequest` mới nhận phản hồi, cũng là một dòng JSON:

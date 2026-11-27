@@ -78,7 +78,7 @@ milliseconds without output.
 | `linked - relay silent` | The relay stopped or stalled; the device has heard nothing for 15 s |
 | A session never disappears | Its terminal was killed without `SessionEnd`. It is dropped after 12 hours, or when the relay restarts |
 | Sessions vanish after restarting the relay | Expected: the table is in memory. Each session returns on its next event |
-| Accented text looks plain | Expected: the device font is ASCII, so accents are stripped |
+| Some characters show as spaces | The device draws ASCII and Vietnamese letters only; other scripts, emoji, and symbols are dropped by the relay |
 | The device shows no request for a tool | The tool was already allowed by a permission rule, so Claude Code never asked; or it is `AskUserQuestion` / `ExitPlanMode`, which are answered on the computer |
 
 `relay.py -v` logs each hook event by name and each BLE write, which is usually
