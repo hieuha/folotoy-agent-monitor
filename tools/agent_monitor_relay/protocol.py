@@ -6,7 +6,6 @@ one line of printable ASCII per message, fields separated by tabs.
 
 from __future__ import annotations
 
-import json
 import os
 import unicodedata
 from dataclasses import dataclass, field
@@ -89,18 +88,42 @@ def parse_decision(line: str) -> tuple[str, str] | None:
     return (parts[1], decision) if decision else None
 
 
+# Tools that ask the user something only the computer can answer: choosing
+# among options or reviewing a plan. Allow/deny on the device makes no sense for
+# them, so they are shown as "waiting for you" and left to the computer.
+COMPUTER_ONLY_TOOLS = {"AskUserQuestion", "ExitPlanMode"}
+
+
+def _question_summary(tool_input: dict) -> str:
+    questions = tool_input.get("questions")
+    if not isinstance(questions, list) or not questions:
+        return "question for you"
+    first = questions[0].get("question") if isinstance(questions[0], dict) else None
+    text = first if isinstance(first, str) and first else "question for you"
+    return f"{text} (+{len(questions) - 1} more)" if len(questions) > 1 else text
+
+
 def summarize_tool(tool_name: str, tool_input: object) -> str:
     """One line describing what a tool call would do, for a small screen."""
-    if not isinstance(tool_input, dict) or not tool_input:
-        return ""
+    if not isinstance(tool_input, dict):
+        tool_input = {}
+    if tool_name == "AskUserQuestion":
+        return _question_summary(tool_input)
+    if tool_name == "ExitPlanMode":
+        return "plan ready for review"
     for key in ("command", "file_path", "notebook_path", "url", "query", "pattern", "prompt"):
         value = tool_input.get(key)
         if isinstance(value, str) and value:
             return value
-    try:
-        return json.dumps(tool_input, ensure_ascii=True, sort_keys=True)
-    except (TypeError, ValueError):
-        return ""
+    # Unknown tool: plain "key=value" pairs of its simple arguments read better
+    # on the device than raw JSON; nested values are only counted.
+    parts = []
+    for key, value in tool_input.items():
+        if isinstance(value, (str, int, float, bool)):
+            parts.append(f"{key}={value}")
+        elif isinstance(value, (list, dict)):
+            parts.append(f"{key}=[{len(value)}]")
+    return ", ".join(parts)
 
 
 @dataclass
@@ -171,6 +194,9 @@ class SessionTable:
             session.state, session.detail = IDLE, "ready"
         elif kind == "UserPromptSubmit":
             session.state, session.detail = WORKING, str(event.get("prompt") or "")
+        elif tool in COMPUTER_ONLY_TOOLS and kind in ("PreToolUse", "PermissionRequest"):
+            session.state = ATTENTION
+            session.detail = summarize_tool(tool, event.get("tool_input"))
         elif kind in ("PreToolUse", "PostToolUse"):
             summary = summarize_tool(tool, event.get("tool_input"))
             session.state = WORKING

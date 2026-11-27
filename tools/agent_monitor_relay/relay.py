@@ -198,6 +198,8 @@ class Relay:
         session = self.table.get(event.get("session_id", ""))
         if session is None or not self.link.ready:
             return None
+        if event.get("tool_name") in protocol.COMPUTER_ONLY_TOOLS:
+            return None
 
         prompt_id = secrets.token_hex(4)
         tool = str(event.get("tool_name") or "tool")

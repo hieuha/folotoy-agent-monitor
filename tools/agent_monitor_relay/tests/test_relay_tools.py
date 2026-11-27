@@ -55,8 +55,21 @@ class SummarizeTest(unittest.TestCase):
     def test_prefers_the_telling_field(self):
         self.assertEqual(protocol.summarize_tool("Bash", {"command": "ls", "description": "x"}), "ls")
         self.assertEqual(protocol.summarize_tool("Edit", {"file_path": "/a/b.c"}), "/a/b.c")
-        self.assertEqual(protocol.summarize_tool("X", {"n": 1}), '{"n": 1}')
         self.assertEqual(protocol.summarize_tool("X", None), "")
+        self.assertEqual(protocol.summarize_tool("X", {}), "")
+
+    def test_unknown_tools_read_as_pairs_not_json(self):
+        summary = protocol.summarize_tool("X", {"n": 1, "name": "a", "items": [1, 2], "none": None})
+        self.assertEqual(summary, "n=1, name=a, items=[2]")
+
+    def test_questions_show_their_text(self):
+        one = {"questions": [{"question": "Which library?", "options": [{"label": "A"}]}]}
+        self.assertEqual(protocol.summarize_tool("AskUserQuestion", one), "Which library?")
+        two = {"questions": [{"question": "First?"}, {"question": "Second?"}]}
+        self.assertEqual(protocol.summarize_tool("AskUserQuestion", two), "First? (+1 more)")
+        for broken in ({}, {"questions": []}, {"questions": ["x"]}, None):
+            self.assertEqual(protocol.summarize_tool("AskUserQuestion", broken), "question for you")
+        self.assertEqual(protocol.summarize_tool("ExitPlanMode", {"plan": "..."}), "plan ready for review")
 
 
 class SessionTableTest(unittest.TestCase):
@@ -81,6 +94,17 @@ class SessionTableTest(unittest.TestCase):
         self.assertEqual(table.apply(event("SessionEnd"), 8), "S\t0\tE\t\t")
         self.assertIsNone(table.apply(event("SessionEnd"), 9))
         self.assertEqual(table.snapshot(), ["X"])
+
+    def test_questions_wait_for_the_user_on_the_computer(self):
+        table = SessionTable()
+        ask = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Ship it?"}]}}
+        for kind in ("PreToolUse", "PermissionRequest"):
+            self.assertEqual(table.apply(event(kind, **ask), 1), "S\t0\tA\tproj\tShip it?")
+        # Once answered the session is working again.
+        self.assertEqual(
+            table.apply(event("PostToolUse", **ask), 2), "S\t0\tW\tproj\tAskUserQuestion: Ship it?"
+        )
+        self.assertIn("AskUserQuestion", protocol.COMPUTER_ONLY_TOOLS)
 
     def test_notifications(self):
         table = SessionTable()
